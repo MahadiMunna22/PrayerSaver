@@ -1,0 +1,14 @@
+# Build output
+bin/
+obj/
+publish/
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+
+# macOS / Windows clutter
+.DS_Store
+Thumbs.db
+desktop.ini
