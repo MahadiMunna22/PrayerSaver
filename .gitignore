@@ -12,3 +12,6 @@ publish/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Self-contained build (~65 MB): upload to GitHub Releases, not the repo
+*-standalone.scr
