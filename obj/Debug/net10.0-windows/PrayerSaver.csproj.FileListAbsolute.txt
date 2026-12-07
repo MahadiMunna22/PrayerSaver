@@ -1,0 +1,15 @@
+/Users/mahadi_mini/Documents/Github/PrayerSaver/bin/Debug/net10.0-windows/PrayerSaver
+/Users/mahadi_mini/Documents/Github/PrayerSaver/bin/Debug/net10.0-windows/PrayerSaver.deps.json
+/Users/mahadi_mini/Documents/Github/PrayerSaver/bin/Debug/net10.0-windows/PrayerSaver.runtimeconfig.json
+/Users/mahadi_mini/Documents/Github/PrayerSaver/bin/Debug/net10.0-windows/PrayerSaver.dll
+/Users/mahadi_mini/Documents/Github/PrayerSaver/bin/Debug/net10.0-windows/PrayerSaver.pdb
+/Users/mahadi_mini/Documents/Github/PrayerSaver/obj/Debug/net10.0-windows/PrayerSaver.GeneratedMSBuildEditorConfig.editorconfig
+/Users/mahadi_mini/Documents/Github/PrayerSaver/obj/Debug/net10.0-windows/PrayerSaver.AssemblyInfoInputs.cache
+/Users/mahadi_mini/Documents/Github/PrayerSaver/obj/Debug/net10.0-windows/PrayerSaver.AssemblyInfo.cs
+/Users/mahadi_mini/Documents/Github/PrayerSaver/obj/Debug/net10.0-windows/PrayerSaver.csproj.CoreCompileInputs.cache
+/Users/mahadi_mini/Documents/Github/PrayerSaver/obj/Debug/net10.0-windows/PrayerSaver.sourcelink.json
+/Users/mahadi_mini/Documents/Github/PrayerSaver/obj/Debug/net10.0-windows/PrayerSaver.dll
+/Users/mahadi_mini/Documents/Github/PrayerSaver/obj/Debug/net10.0-windows/refint/PrayerSaver.dll
+/Users/mahadi_mini/Documents/Github/PrayerSaver/obj/Debug/net10.0-windows/PrayerSaver.pdb
+/Users/mahadi_mini/Documents/Github/PrayerSaver/obj/Debug/net10.0-windows/PrayerSaver.genruntimeconfig.cache
+/Users/mahadi_mini/Documents/Github/PrayerSaver/obj/Debug/net10.0-windows/ref/PrayerSaver.dll

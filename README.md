@@ -32,9 +32,12 @@ Walk away from your desk, come back, and you already know what to do next.
 
 - Live progress ring with green, orange and red zones
 - Large clock and date, plus "best time" and window countdowns
+- Current temperature and weather (conditions, feels-like, humidity, wind) from [Open-Meteo](https://open-meteo.com), free and keyless
 - Prayer times for your city from the [AlAdhan API](https://aladhan.com/prayer-times-api), cached daily for offline use
 - Native Windows screensaver (`.scr`) built with C# and WPF
 - Free and open source, no account or tracking
+- Marks forbidden prayer times at sunrise, zenith and sunset
+- Reloads at midnight, so it keeps working if left running for days
 - Exits on any key, click or larger mouse movement
 
 ## How it reads your day
@@ -47,7 +50,19 @@ Walk away from your desk, come back, and you already know what to do next.
 | Maghrib | Maghrib to Isha | First 20 min | Last 20 min |
 | Isha | Isha to Islamic midnight | Until first third of the night | Last 30 min |
 
-Orange covers the time between green and red. Between windows the ring is grey and counts down to the next prayer. These are practical defaults, not a fatwa, and scholars differ. Adjust them in `Store.BuildWindows` (`Program.cs`), and always verify times with your local mosque.
+Orange covers the time between green and red. Between windows the ring is grey and counts down to the next prayer.
+
+### Forbidden times
+
+Purple marks the times when prayer is forbidden (makruh):
+
+| Time | Default span | Shown as |
+|---|---|---|
+| Sunrise | 15 min after sunrise | Purple ring, "Forbidden time · do not pray" |
+| Zenith (zawal) | 10 min before Dhuhr | Purple ring, then "Dhuhr starts …" |
+| Sunset | 15 min before sunset | Pill inside the Asr window, "Forbidden · sunset" |
+
+Between Fajr and Dhuhr, the grey ring shows the upcoming sunrise and zenith spans as purple segments. You can change the spans in `config.json` (see below). Set a value to `0` to hide that time. These are practical defaults, not a fatwa, and scholars differ. Adjust them in `Store.BuildWindows` (`Program.cs`), and always verify times with your local mosque.
 
 ## Get started
 
@@ -81,10 +96,16 @@ On Windows, use `copy` instead of `cp`. For a build with no runtime dependency, 
 Run `PrayerSaver.scr` without arguments to open `%AppData%\PrayerSaver\config.json`:
 
 ```json
-{ "City": "Bern", "Country": "CH", "Method": 3 }
+{
+  "City": "Bern", "Country": "CH", "Method": 3,
+  "SunriseMinutes": 15, "ZenithMinutes": 10, "SunsetMinutes": 15,
+  "ShowWeather": true, "TemperatureUnit": "celsius"
+}
 ```
 
-`Method` is an [AlAdhan calculation method](https://aladhan.com/calculation-methods) ID (e.g. `2` ISNA, `3` MWL, `4` Umm al-Qura, `13` Diyanet). Keys are case-sensitive. Delete cached `*.json` files in the same folder after changing the method.
+`Method` is an [AlAdhan calculation method](https://aladhan.com/calculation-methods) ID (e.g. `2` ISNA, `3` MWL, `4` Umm al-Qura, `13` Diyanet). Keys are case-sensitive. The `*Minutes` keys are optional and set the forbidden-time spans. Cached days are keyed by city, country and method, and old ones are deleted automatically.
+
+Weather updates every 15 minutes and is looked up from your `City` and `Country`. Set `TemperatureUnit` to `"fahrenheit"` for °F and mph, or `ShowWeather` to `false` to hide it. If the wrong place is found, add `"Latitude": 46.95, "Longitude": 7.45` with your own coordinates.
 
 ## Good to know
 
