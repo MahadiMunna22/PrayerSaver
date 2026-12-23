@@ -65,7 +65,7 @@ const CONFIG = {
 // ---- Prayer rules ----
 const MIN = 60000;
 const GREEN = "#2ecc71", ORANGE = "#f39c12", RED = "#e74c3c", PURPLE = "#9b59b6", GREY = "#787878";
-const END_LABEL = { Fajr: "sunrise", Dhuhr: "Asr", Asr: "sunset", Maghrib: "Isha", Isha: "midnight" };
+const END_LABEL = { Fajr: "sunrise", Dhuhr: "Asr", Asr: CONFIG.SunsetMinutes > 0 ? "forbidden time" : "sunset", Maghrib: "Isha", Isha: "midnight" };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const two = n => String(n).padStart(2, "0");
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
@@ -134,7 +134,7 @@ function calcDay(d, lat, lon, method) {
 }
 
 // days: consecutive parsed days, null where loading failed.
-function buildWindows(days) {
+function buildWindows(days, c) {
   const list = [];
   const add = (name, start, end, green, red) => {
     green = clamp(green, start, end);
@@ -145,9 +145,10 @@ function buildWindows(days) {
     // Tomorrow missing: today's Fajr is within a couple of minutes, and only Isha depends on it.
     const night = (days[i + 1]?.Fajr ?? t.Fajr + 1440 * MIN) - t.Sunset;
     const mid = t.Sunset + night / 2, mg = t.Isha - t.Maghrib;
+    const asrEnd = Math.max(t.Asr, t.Sunset - Math.max(0, c.SunsetMinutes) * MIN); // the forbidden time before sunset is not part of Asr
     add("Fajr", t.Fajr, t.Sunrise, (t.Fajr + t.Sunrise) / 2, t.Sunrise - 20 * MIN);
     add("Dhuhr", t.Dhuhr, t.Asr, (t.Dhuhr + t.Asr) / 2, t.Asr - 30 * MIN);
-    add("Asr", t.Asr, t.Sunset, t.Sunset - 40 * MIN, t.Sunset - 15 * MIN);
+    add("Asr", t.Asr, asrEnd, t.Sunset - 40 * MIN, asrEnd - 15 * MIN);
     add("Maghrib", t.Maghrib, t.Isha, t.Maghrib + Math.min(20 * MIN, mg * 0.5), t.Isha - Math.min(20 * MIN, mg * 0.25));
     if (mid > t.Isha) add("Isha", t.Isha, mid, t.Sunset + night / 3, mid - 30 * MIN);
   });
@@ -301,7 +302,7 @@ async function load() {
     } catch { error = "Offline: connect once, or set Latitude and Longitude in the settings"; }
   }
   // Without today's times, tomorrow's Fajr would wrongly show as the next prayer.
-  windows = days[1] ? buildWindows(days) : [];
+  windows = days[1] ? buildWindows(days, CONFIG) : [];
   forbidden = days[1] ? buildForbidden(days, CONFIG) : [];
   fasts = buildFasts(days, range, CONFIG);
   photos = days[1] ? buildPhotos(days) : [];

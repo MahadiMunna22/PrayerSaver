@@ -5,7 +5,7 @@ A free, open-source Windows screensaver that shows Islamic prayer times, a live 
 
 <p align="center">
   <img src="./screenshots/SS1.png" width="24%" alt="PrayerSaver: Dhuhr in its best time, with the remaining time and weather"/>
-  <img src="./screenshots/SS2.png" width="24%" alt="PrayerSaver: Asr during the forbidden time before sunset"/>
+  <img src="./screenshots/SS2.png" width="24%" alt="PrayerSaver: The forbidden time before sunset, after Asr has ended"/>
   <img src="./screenshots/SS3.png" width="24%" alt="PrayerSaver: Countdown to the next prayer"/>
   <img src="./screenshots/SS4.png" width="24%" alt="PrayerSaver: Ramadan, with the end of sehri and iftar"/>
 </p>
@@ -51,7 +51,7 @@ Walk away from your desk, come back, and you already know what to do next.
 |---|---|---|---|
 | Fajr | Fajr to sunrise | First half | Last 20 min |
 | Dhuhr | Dhuhr to Asr | First half | Last 30 min |
-| Asr | Asr to sunset | Until 40 min before sunset | Last 15 min |
+| Asr | Asr to the forbidden time before sunset | Until 40 min before sunset | Last 15 min |
 | Maghrib | Maghrib to Isha | First 20 min | Last 20 min |
 | Isha | Isha to Islamic midnight | Until first third of the night | Last 30 min |
 
@@ -65,9 +65,9 @@ Purple marks the times when prayer is forbidden (makruh):
 |---|---|---|
 | Sunrise | 15 min after sunrise | Purple ring, "Forbidden time · do not pray" |
 | Zenith (zawal) | 10 min before Dhuhr | Purple ring, then "Dhuhr starts …" |
-| Sunset | 15 min before sunset | Pill inside the Asr window, "Forbidden · sunset" |
+| Sunset | 15 min before sunset | Purple ring after Asr ends, then "Maghrib starts …" |
 
-Between Fajr and Dhuhr, the grey ring shows the upcoming sunrise and zenith spans as purple segments. You can change the spans in `config.json` (see below). Set a value to `0` to hide that time. These are practical defaults, not a fatwa, and scholars differ. Adjust them in `Store.BuildWindows` (`Program.cs`) or `buildWindows` (`PrayerSaver.html`), and always verify times with your local mosque.
+Between Fajr and Dhuhr, the grey ring shows the upcoming sunrise and zenith spans as purple segments. You can change the spans in `config.json` (see below). Set a value to `0` to hide that time; with `SunsetMinutes` at `0`, Asr lasts until sunset. These are practical defaults, not a fatwa, and scholars differ. Adjust them in `Store.BuildWindows` (`Program.cs`) or `buildWindows` (`PrayerSaver.html`), and always verify times with your local mosque.
 
 ## Get started
 

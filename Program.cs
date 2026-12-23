@@ -333,7 +333,7 @@ static class Store
         return new Win(name, s, e, g, r);
     }
 
-    public static List<Win> BuildWindows(Dictionary<DateTime, Dictionary<string, DateTime>> days)
+    public static List<Win> BuildWindows(Dictionary<DateTime, Dictionary<string, DateTime>> days, Config c)
     {
         var list = new List<Win>();
         foreach (var (d, t) in days)
@@ -351,8 +351,10 @@ static class Store
             var dhS = t["Dhuhr"]; var dhE = t["Asr"];
             list.Add(Mk("Dhuhr", dhS, dhE, dhS + (dhE - dhS) / 2, dhE - M(30)));
 
-            var asrS = t["Asr"]; var asrE = t["Sunset"];
-            list.Add(Mk("Asr", asrS, asrE, asrE - M(40), asrE - M(15)));
+            var asrS = t["Asr"];
+            var asrE = t["Sunset"] - M(Math.Max(0, c.SunsetMinutes)); // the forbidden time before sunset is not part of Asr
+            if (asrE < asrS) asrE = asrS;
+            list.Add(Mk("Asr", asrS, asrE, t["Sunset"] - M(40), asrE - M(15)));
 
             var mgS = t["Maghrib"]; var mgE = t["Isha"]; var mgW = mgE - mgS;
             list.Add(Mk("Maghrib", mgS, mgE, mgS + Mn(M(20), mgW * 0.5), mgE - Mn(M(20), mgW * 0.25)));
@@ -674,7 +676,7 @@ class SaverWindow : Window
             }
             error = err;
             // Without today's times, tomorrow's Fajr would wrongly show as the next prayer.
-            wins = days.ContainsKey(today) ? Store.BuildWindows(days) : new();
+            wins = days.ContainsKey(today) ? Store.BuildWindows(days, cfg) : new();
             forbidden = Store.BuildForbidden(days, cfg);
             fasts = Store.BuildFasts(days, cfg);
             photos = days.ContainsKey(today) ? Store.BuildPhotos(days) : new();
@@ -779,7 +781,8 @@ class SaverWindow : Window
             target = cur.End;
             name.Text = cur.Name;
             countdownInfo.Text = $"{cur.Name} ends in";
-            next.Text = $"until {EndLabel[cur.Name]} {cur.End:HH:mm}";
+            var endLabel = cur.Name == "Asr" && cfg.SunsetMinutes > 0 ? "forbidden time" : EndLabel[cur.Name];
+            next.Text = $"until {endLabel} {cur.End:HH:mm}";
 
             col = now < cur.GreenEnd ? Green : now < cur.RedStart ? Orange : Red;
             if (forb != null)
