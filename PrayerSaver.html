@@ -432,6 +432,7 @@ async function toggle() {
 }
 // The browser drops the lock whenever the page is hidden, so ask again when it returns.
 async function stayAwake() {
+  if (location.hash === "#saver") return; // opened by prayersaver.sh: the screen may still turn off and lock as usual
   try { if (document.visibilityState === "visible") await navigator.wakeLock.request("screen"); } catch { /* unsupported */ }
 }
 addEventListener("click", toggle);

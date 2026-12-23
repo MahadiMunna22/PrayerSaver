@@ -38,7 +38,7 @@ Walk away from your desk, come back, and you already know what to do next.
 - Prayer times for your city from the [AlAdhan API](https://aladhan.com/prayer-times-api), saved for this year and next so they work offline
 - Native Windows screensaver (`.scr`) built with C# and WPF
 - Free and open source, no account or tracking
-- Single-file full-screen version for macOS and Linux (`PrayerSaver.html`)
+- Single-file full-screen version for macOS and Linux (`PrayerSaver.html`), with a small script that opens it when the computer is idle
 - Marks forbidden prayer times at sunrise, zenith and sunset
 - In Ramadan, shows when sehri ends at the top left and the time of iftar at the top right
 - Dimmed background photo that follows the prayer times: dawn at Fajr, then sunrise, midday, afternoon, sunset and night. The photos are built into the file, so they work offline
@@ -98,13 +98,30 @@ On Windows, use `copy` instead of `cp`. For a build with no runtime dependency, 
 
 ### macOS and Linux
 
-`PrayerSaver.html` is the same screen as a single file, with nothing to install. It is a full-screen page, not a system screensaver, so you open it yourself.
+`PrayerSaver.html` is the same screen as a single file, with nothing to install. Open it yourself, or let `prayersaver.sh` open it when the computer is idle.
 
 1. Download `PrayerSaver.html` and open it in an up-to-date Chrome, Edge, Firefox or Safari.
 2. Click, or press `F`, for full screen. Click again or press `Esc` to leave. Your browser's own shortcut works too (`Ctrl+Cmd+F` on macOS, `F11` on Linux).
 3. To set your city, open the file in a text editor and change `CONFIG` near the top of the script. The names match `config.json` below.
 
-It asks the browser to keep the display awake while it is visible.
+Opened this way, it asks the browser to keep the display awake while it is visible.
+
+**Open automatically when idle**, like a screensaver: put `prayersaver.sh` in the same folder as `PrayerSaver.html` and run this in a terminal there, with the idle time in minutes:
+
+```bash
+sh prayersaver.sh install 5
+```
+
+It opens full screen after that time without input and closes on any key or mouse movement. It starts again each time you sign in, waits while a video or call keeps the screen on, and lets the display turn off and lock as usual.
+
+- Run the same command again to change the minutes, or after editing `PrayerSaver.html`, because it uses its own copy.
+- Go online the first time it opens, so it can save the prayer times. It uses its own browser profile.
+- `sh prayersaver.sh now` opens it right away, and `sh prayersaver.sh uninstall` removes it.
+- Needs Chrome, Chromium, Edge, Brave or Firefox.
+- On macOS, set the system screen saver to **Never** or to a longer time.
+- On Linux it works on GNOME. Other desktops need an X11 session and the `xprintidle` package.
+- GNOME turns the screen off after 5 minutes by default. Set **Settings → Power → Screen Blank** to a longer time than the one you install with, or you will not see it.
+- It cannot run on the login screen, where nobody is signed in.
 
 ### Set your city (Windows)
 
