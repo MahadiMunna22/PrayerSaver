@@ -6,6 +6,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Shapes = System.Windows.Shapes;
 
@@ -363,6 +365,15 @@ static class Store
 
     static bool IsRamadan(DateTime d) => new UmAlQuraCalendar().GetMonth(d) == 9;
 
+    // Each photo in wallpapers/ is shown from its time until the next one.
+    public static List<(DateTime Start, string Name)> BuildPhotos(Dictionary<DateTime, Dictionary<string, DateTime>> days) =>
+        days.Values.SelectMany(d => new[] { "Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha" }.Select(k => (d[k], k)))
+            .OrderBy(p => p.Item1).ToList();
+
+    // Without prayer times, only day and night are told apart.
+    public static string PhotoAt(List<(DateTime Start, string Name)> photos, DateTime now) =>
+        photos.LastOrDefault(p => p.Start <= now).Name ?? (now.Hour is >= 6 and < 18 ? "Dhuhr" : "Isha");
+
     public static List<Fast> BuildFasts(Dictionary<DateTime, Dictionary<string, DateTime>> days, Config c) =>
         days.Where(d => IsRamadan(d.Key.AddDays(-c.RamadanOffsetDays)))
             .Select(d => new Fast(days.TryGetValue(d.Key.AddDays(-1), out var eve) ? eve["Maghrib"] : d.Key, d.Value["Fajr"], d.Value["Maghrib"]))
@@ -403,7 +414,10 @@ class SaverWindow : Window
     object? zoneKey;
     double drawn = -1;
     Color drawnCol;
-    readonly TextBlock name, countdown, best, next, clock, dateTb, fastTb, weatherTb, weatherInfo, countdownInfo;
+    Image wallpaper = Wallpaper(), oldWallpaper = Wallpaper();
+    string? wallpaperShown;
+    List<(DateTime Start, string Name)> photos = new();
+    readonly TextBlock name, countdown, best, next, clock, dateTb, sehri, sehriInfo, iftar, iftarInfo, weatherTb, weatherInfo, countdownInfo;
     readonly TranslateTransform shift = new();
     readonly Border bestPill;
     readonly Shapes.Path arc;
@@ -439,18 +453,36 @@ class SaverWindow : Window
     static string Fmt(TimeSpan r) => $"{(int)r.TotalHours:00}:{r.Minutes:00}:{r.Seconds:00}";
     static string FmtShort(TimeSpan r) => r.TotalHours >= 1 ? Fmt(r) : $"{r.Minutes:00}:{r.Seconds:00}";
 
+    static Image Wallpaper() => new Image
+    {
+        Stretch = Stretch.UniformToFill, Opacity = 0,
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+    };
+
+    // Crossfades to the photo of the current prayer period. Dimmed so the text stays readable.
+    void ShowWallpaper(DateTime now)
+    {
+        var n = Store.PhotoAt(photos, now);
+        if (wins is null || n == wallpaperShown) return;
+        wallpaperShown = n;
+        (wallpaper, oldWallpaper) = (oldWallpaper, wallpaper);
+        wallpaper.Source = new BitmapImage(new Uri($"pack://application:,,,/wallpapers/{n.ToLowerInvariant()}.jpg"));
+        wallpaper.BeginAnimation(OpacityProperty, new DoubleAnimation(0.35, TimeSpan.FromSeconds(2)));
+        oldWallpaper.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromSeconds(2)));
+    }
+
     static TextBlock Tb(double size, Brush b) => new TextBlock
     {
         FontFamily = new FontFamily("Segoe UI"), FontSize = size, Foreground = b,
         HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center
     };
 
-    // Caption above a large value, anchored to a bottom corner of the screen.
-    static StackPanel Corner(HorizontalAlignment side, double maxWidth, TextBlock caption, TextBlock value)
+    // Caption above a large value, anchored to a corner of the screen.
+    static StackPanel Corner(HorizontalAlignment side, VerticalAlignment edge, double maxWidth, TextBlock caption, TextBlock value)
     {
         var p = new StackPanel
         {
-            HorizontalAlignment = side, VerticalAlignment = VerticalAlignment.Bottom,
+            HorizontalAlignment = side, VerticalAlignment = edge,
             Margin = new Thickness(48), MaxWidth = maxWidth
         };
         foreach (var tb in new[] { caption, value })
@@ -481,13 +513,22 @@ class SaverWindow : Window
         Canvas.SetLeft(stage, -SystemParameters.VirtualScreenLeft);
         Canvas.SetTop(stage, -SystemParameters.VirtualScreenTop);
 
+        // Kept outside the drifting root so no black edge shows.
+        var back = new Grid
+        {
+            Width = SystemParameters.PrimaryScreenWidth, Height = SystemParameters.PrimaryScreenHeight, ClipToBounds = true
+        };
+        back.Children.Add(wallpaper); back.Children.Add(oldWallpaper);
+        Canvas.SetLeft(back, -SystemParameters.VirtualScreenLeft);
+        Canvas.SetTop(back, -SystemParameters.VirtualScreenTop);
+
         // Centred, 100 below the middle to leave room for the clock.
         var box = new Grid { Width = 460, Height = 460, Margin = new Thickness(0, 200, 0, 0) };
 
         var ring = new Canvas { Width = 460, Height = 460 };
         var track = new Shapes.Ellipse
         {
-            Width = 414, Height = 414, Stroke = new SolidColorBrush(Color.FromRgb(34, 34, 34)), StrokeThickness = 14
+            Width = 414, Height = 414, Stroke = B(Color.FromArgb(38, 255, 255, 255)), StrokeThickness = 14
         };
         Canvas.SetLeft(track, 23); Canvas.SetTop(track, 23);
         arc = new Shapes.Path { StrokeThickness = 14, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
@@ -502,7 +543,7 @@ class SaverWindow : Window
         ring.Children.Add(arc);
 
         name = Tb(52, Brushes.White); countdown = Tb(56, Brushes.White);
-        var soft = B(Color.FromRgb(170, 170, 170));
+        var soft = B(Color.FromRgb(208, 208, 208));
         next = Tb(20, soft);
         next.MaxWidth = 340; next.TextWrapping = TextWrapping.Wrap; // error messages can be long
         countdownInfo = Tb(20, soft);
@@ -530,9 +571,10 @@ class SaverWindow : Window
         clock.FontWeight = FontWeights.Light;
         dateTb = Tb(28, soft);
         var head = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, h / 2 - 355, 0, 0) };
-        fastTb = Tb(24, Brushes.White);
-        fastTb.Margin = new Thickness(0, 10, 0, 0);
-        head.Children.Add(clock); head.Children.Add(dateTb); head.Children.Add(fastTb);
+        head.Children.Add(clock); head.Children.Add(dateTb);
+
+        sehri = Tb(56, Brushes.White); sehriInfo = Tb(20, soft);
+        iftar = Tb(56, Brushes.White); iftarInfo = Tb(20, soft);
 
         weatherTb = Tb(56, Brushes.White);
         weatherTb.FontFamily = new FontFamily("Segoe UI, Segoe UI Symbol");
@@ -541,10 +583,14 @@ class SaverWindow : Window
         double side = Math.Max(200, w / 2 - 230 - 48 - 24); // free width beside the ring
         stage.Children.Add(head);
         stage.Children.Add(box);
-        stage.Children.Add(Corner(HorizontalAlignment.Left, side, countdownInfo, countdown));
-        stage.Children.Add(Corner(HorizontalAlignment.Right, side, weatherInfo, weatherTb));
+        stage.Children.Add(Corner(HorizontalAlignment.Left, VerticalAlignment.Bottom, side, countdownInfo, countdown));
+        stage.Children.Add(Corner(HorizontalAlignment.Right, VerticalAlignment.Bottom, side, weatherInfo, weatherTb));
+        stage.Children.Add(Corner(HorizontalAlignment.Left, VerticalAlignment.Top, side, sehriInfo, sehri));
+        stage.Children.Add(Corner(HorizontalAlignment.Right, VerticalAlignment.Top, side, iftarInfo, iftar));
         root.Children.Add(stage);
-        Content = root;
+        var screen = new Canvas();
+        screen.Children.Add(back); screen.Children.Add(root);
+        Content = screen;
 
         MouseMove += (_, e) =>
         {
@@ -631,6 +677,7 @@ class SaverWindow : Window
             wins = days.ContainsKey(today) ? Store.BuildWindows(days) : new();
             forbidden = Store.BuildForbidden(days, cfg);
             fasts = Store.BuildFasts(days, cfg);
+            photos = days.ContainsKey(today) ? Store.BuildPhotos(days) : new();
             Store.Prune(today);
         }
         catch (Exception ex)
@@ -679,7 +726,7 @@ class SaverWindow : Window
     {
         best.Text = text;
         best.Foreground = B(c);
-        bestPill.Background = B(Color.FromArgb(40, c.R, c.G, c.B));
+        bestPill.Background = B(Color.FromArgb(150, 0, 0, 0)); // keeps the label readable on any photo
         bestPill.BorderBrush = B(Color.FromArgb(140, c.R, c.G, c.B));
         bestPill.Visibility = Visibility.Visible;
     }
@@ -693,7 +740,10 @@ class SaverWindow : Window
         dateTb.Text = now.ToString("dddd, d MMMM yyyy", CultureInfo.CurrentCulture);
 
         var fast = fasts.FirstOrDefault(f => f.Start <= now && now < f.End);
-        fastTb.Text = fast is null ? "" : $"Sehri ends {fast.Sehri:HH:mm}  ·  Iftar {fast.End:HH:mm}";
+        sehriInfo.Text = fast is null ? "" : "Sehri ends"; sehri.Text = $"{fast?.Sehri:HH:mm}";
+        iftarInfo.Text = fast is null ? "" : "Iftar"; iftar.Text = $"{fast?.End:HH:mm}";
+
+        ShowWallpaper(now);
 
         // Drift a few pixels every minute to avoid burn-in.
         shift.X = now.Minute % 5 * 2 - 4;

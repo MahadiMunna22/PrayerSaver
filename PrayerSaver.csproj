@@ -8,4 +8,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>PrayerSaver</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="wallpapers/*.jpg" />
+  </ItemGroup>
 </Project>

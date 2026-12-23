@@ -40,7 +40,8 @@ Walk away from your desk, come back, and you already know what to do next.
 - Free and open source, no account or tracking
 - Single-file full-screen version for macOS and Linux (`PrayerSaver.html`)
 - Marks forbidden prayer times at sunrise, zenith and sunset
-- In Ramadan, shows when sehri ends and the time of iftar under the date
+- In Ramadan, shows when sehri ends at the top left and the time of iftar at the top right
+- Dimmed background photo that follows the prayer times: dawn at Fajr, then sunrise, midday, afternoon, sunset and night. The photos are built into the file, so they work offline
 - Reloads at midnight, so it keeps working if left running for days
 - Exits on any key, click or larger mouse movement
 
@@ -123,7 +124,7 @@ Weather updates every 15 minutes and is looked up from your `City` and `Country`
 
 ### Ramadan
 
-During Ramadan, the end of sehri (Fajr) and iftar (Maghrib) appear under the date. After iftar they switch to the next day, so they also show on the evening before the first fast. Some mosques stop sehri a few minutes before Fajr, so follow yours.
+During Ramadan, the end of sehri (Fajr) appears at the top left and iftar (Maghrib) at the top right. After iftar they switch to the next day, so they also show on the evening before the first fast. Some mosques stop sehri a few minutes before Fajr, so follow yours.
 
 The dates follow the Umm al-Qura (Saudi) calendar. If Ramadan starts one day later where you live, set `"RamadanOffsetDays": 1`; use `-1` if it starts a day earlier.
 
@@ -205,5 +206,14 @@ Issues and pull requests are welcome. Ideas: offline prayer calculation, a setti
 ## License
 
 Released under the [MIT License](LICENSE). Add a `LICENSE` file to the repository root.
+
+The background photos in [wallpapers](wallpapers/) are all CC0 from PxHere, resized. Each is shown from the time in its name until the next one:
+
+- `fajr`: [Tree in still water](https://pxhere.com/en/photo/628743)
+- `sunrise`: [Minarets and red sun](https://pxhere.com/en/photo/541370)
+- `dhuhr`: [Mosque in daylight](https://pxhere.com/en/photo/1620227)
+- `asr`: [Minarets of the Blue Mosque, Istanbul](https://pxhere.com/en/photo/1113183)
+- `maghrib`: [Mosque in Gampola, Sri Lanka](https://pxhere.com/en/photo/1111403)
+- `isha`: [Sheikh Zayed Grand Mosque, Abu Dhabi](https://pxhere.com/en/photo/1436763) by Григорий Жарких
 
 <sub>Topics: prayer-times, prayer-reminder, islamic, salah, screensaver, windows, wpf, csharp, dotnet, open-source</sub>
