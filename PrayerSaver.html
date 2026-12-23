@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>PrayerSaver</title>
+<!-- PrayerSaver for macOS and Linux: open in any modern browser. The Windows version is Program.cs; keep the rules in sync. -->
+<style>
+  /* 1rem = 10px, shrinking on screens too small for the layout */
+  html { font-size: min(10px, 100vh / 76, 100vw / 110); }
+  body { margin: 0; height: 100vh; overflow: hidden; background: #000; color: #fff; cursor: none;
+         font-family: "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; text-align: center; }
+  #stage { position: absolute; inset: 0; }
+  .soft { font-size: 2rem; color: #aaa; }
+  #head { position: absolute; inset: calc(50vh - 35.5rem) 0 auto; }
+  #clock { font-size: 8.8rem; font-weight: 300; line-height: 1.2; }
+  #date { font-size: 2.8rem; color: #aaa; }
+  #fast { font-size: 2.4rem; margin-top: 1rem; }
+  #box { position: absolute; left: calc(50% - 23rem); top: calc(50% - 13rem); width: 46rem; height: 46rem;
+         display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  circle { fill: none; stroke-width: 14; }
+  #arc { stroke-linecap: round; }
+  #name { font-size: 5.2rem; }
+  #best { font-size: 2rem; font-weight: 600; min-width: 20rem; box-sizing: border-box; margin: 1rem 0 .8rem;
+          padding: .5rem 1.8rem .6rem; border: 1.5px solid; border-radius: 1.6rem; }
+  #best:empty { display: none; }
+  #next { max-width: 34rem; }
+  .corner { position: absolute; bottom: 4.8rem; max-width: calc(50vw - 30.2rem); }
+  .corner .big { font-size: 5.6rem; font-weight: 300; line-height: 1.3; }
+  #hint { position: absolute; inset: 1.6rem 0 auto; font-size: 1.6rem; }
+  :fullscreen #hint { display: none; }
+  @media (display-mode: fullscreen) { #hint { display: none; } } /* the browser's own full screen */
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="hint" class="soft">Click or press F for full screen</div>
+  <div id="head"><div id="clock"></div><div id="date"></div><div id="fast"></div></div>
+  <div id="box">
+    <svg viewBox="0 0 460 460" aria-hidden="true">
+      <circle cx="230" cy="230" r="200" stroke="#222"/>
+      <g id="zones" opacity=".3"></g>
+      <circle id="arc" cx="230" cy="230" r="200" pathLength="1"/>
+    </svg>
+    <div id="name">Loading…</div><div id="best"></div><div id="next" class="soft"></div>
+  </div>
+  <div class="corner" style="left:4.8rem;text-align:left"><div id="leftInfo" class="soft"></div><div id="left" class="big"></div></div>
+  <div class="corner" style="right:4.8rem;text-align:right"><div id="weatherInfo" class="soft"></div><div id="weather" class="big"></div></div>
+</div>
+<script>
+// ---- Settings (same meaning as config.json on Windows, see README) ----
+const CONFIG = {
+  City: "Bern", Country: "CH", Method: 3,
+  SunriseMinutes: 15, ZenithMinutes: 10, SunsetMinutes: 15,
+  ShowWeather: true, TemperatureUnit: "celsius",
+  Latitude: null, Longitude: null,
+  RamadanOffsetDays: 0,
+};
+
+// ---- Prayer rules ----
+const MIN = 60000;
+const GREEN = "#2ecc71", ORANGE = "#f39c12", RED = "#e74c3c", PURPLE = "#9b59b6", GREY = "#787878";
+const END_LABEL = { Fajr: "sunrise", Dhuhr: "Asr", Asr: "sunset", Maghrib: "Isha", Isha: "midnight" };
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const two = n => String(n).padStart(2, "0");
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const dayKey = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+
+// Timings such as "06:22" → { Fajr: ms, … } on the given day; null when a time is missing.
+function parseDay(timings, d) {
+  const r = {};
+  for (const k of ["Fajr", "Sunrise", "Dhuhr", "Asr", "Sunset", "Maghrib", "Isha"]) {
+    const [, h, m] = /^(\d\d):(\d\d)/.exec(timings?.[k]) ?? [];
+    if (!m) return null;
+    r[k] = new Date(d.getFullYear(), d.getMonth(), d.getDate(), +h, +m);
+  }
+  // Far north in summer, sunset and Isha can fall after midnight.
+  const order = ["Dhuhr", "Asr", "Sunset", "Maghrib", "Isha"];
+  order.slice(1).forEach((k, i) => { if (r[k] < r[order[i]]) r[k].setDate(r[k].getDate() + 1); });
+  for (const k in r) r[k] = r[k].getTime();
+  return r;
+}
+
+// Fajr angle, Isha angle, or minutes after Maghrib; optional Maghrib angle or minutes after sunset. Keyed by AlAdhan method.
+// shortcut: Moonsighting (15) and custom (99) use method 3 offline, add their rules if someone needs them.
+const METHODS = {
+  0: { fajr: 16, isha: 14, maghrib: 4 }, 1: { fajr: 18, isha: 18 }, 2: { fajr: 15, isha: 15 }, 3: { fajr: 18, isha: 17 },
+  4: { fajr: 18.5, ishaMin: 90 }, 5: { fajr: 19.5, isha: 17.5 }, 7: { fajr: 17.7, isha: 14, maghrib: 4.5 },
+  8: { fajr: 19.5, ishaMin: 90 }, 9: { fajr: 18, isha: 17.5 }, 10: { fajr: 18, ishaMin: 90 }, 11: { fajr: 20, isha: 18 },
+  12: { fajr: 12, isha: 12 }, 13: { fajr: 18, isha: 17 }, 14: { fajr: 16, isha: 15 }, 16: { fajr: 18.2, isha: 18.2 },
+  17: { fajr: 20, isha: 18 }, 18: { fajr: 18, isha: 18 }, 19: { fajr: 18, isha: 17 }, 20: { fajr: 20, isha: 18 },
+  21: { fajr: 19, isha: 17 }, 22: { fajr: 18, ishaMin: 77, maghribMin: 3 }, 23: { fajr: 18, isha: 18, maghribMin: 5 },
+};
+
+// Offline fallback: timings for a day from the sun's position (praytimes.org formulas, as used by AlAdhan).
+function calcDay(d, lat, lon, method) {
+  const m = METHODS[method] ?? METHODS[3], R = Math.PI / 180, mod24 = h => ((h % 24) + 24) % 24;
+  const jd = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5 + 2440587.5 - lon / 360;
+  const sun = hour => {
+    const D = jd + hour / 24 - 2451545, g = (357.529 + 0.98560028 * D) * R, q = 280.459 + 0.98564736 * D;
+    const L = (q + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * R, e = (23.439 - 0.00000036 * D) * R;
+    const ra = mod24(Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)) / R / 15);
+    return { decl: Math.asin(Math.sin(e) * Math.sin(L)), noon: mod24(12 - (mod24(q / 15) - ra)) };
+  };
+  // Time at which the sun is `angle` degrees below the horizon, before (-1) or after (+1) noon; NaN if it never is.
+  const at = (angle, hour, side) => {
+    const { decl, noon } = sun(hour);
+    return noon + side / 15 / R * Math.acos((-Math.sin(angle * R) - Math.sin(decl) * Math.sin(lat * R)) / (Math.cos(decl) * Math.cos(lat * R)));
+  };
+  const sunrise = at(0.833, 6, -1), sunset = at(0.833, 18, 1), night = mod24(sunrise - sunset);
+  // Where twilight lasts all night, it is limited to a share of the night (angle-based rule).
+  const twilight = (angle, hour, side) => {
+    const base = side < 0 ? sunrise : sunset, limit = angle / 60 * night, t = at(angle, hour, side);
+    return Math.abs(t - base) <= limit ? t : base + side * limit;
+  };
+  const maghrib = m.maghrib ? twilight(m.maghrib, 18, 1) : sunset + (m.maghribMin ?? 0) / 60;
+  const asr = at(-Math.atan(1 / (1 + Math.tan(Math.abs(lat * R - sun(13).decl)))) / R, 13, 1);
+  const local = -new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12).getTimezoneOffset() / 60 - lon / 15;
+  const times = { Fajr: twilight(m.fajr, 5, -1), Sunrise: sunrise, Dhuhr: sun(12).noon, Asr: asr, Sunset: sunset, Maghrib: maghrib,
+                  Isha: m.ishaMin ? maghrib + m.ishaMin / 60 : twilight(m.isha, 18, 1) };
+  // Diyanet adds fixed safety minutes; Umm al-Qura delays Isha by 30 minutes in Ramadan.
+  if (method === 13) for (const [k, n] of Object.entries({ Sunrise: -7, Dhuhr: 5, Asr: 4, Sunset: 7, Maghrib: 7 })) times[k] += n / 60;
+  if (method === 4 && isRamadan(d)) times.Isha += 0.5;
+  for (const k in times) {
+    const min = Math.floor(mod24(times[k] + local + 0.5 / 60) * 60); // NaN (no sunrise or sunset) is rejected by parseDay
+    times[k] = `${two(Math.floor(min / 60))}:${two(min % 60)}`;
+  }
+  return times;
+}
+
+// days: consecutive parsed days, null where loading failed.
+function buildWindows(days) {
+  const list = [];
+  const add = (name, start, end, green, red) => {
+    green = clamp(green, start, end);
+    list.push({ name, start, end, green, red: clamp(red, green, end) });
+  };
+  days.forEach((t, i) => {
+    if (!t) return;
+    // Tomorrow missing: today's Fajr is within a couple of minutes, and only Isha depends on it.
+    const night = (days[i + 1]?.Fajr ?? t.Fajr + 1440 * MIN) - t.Sunset;
+    const mid = t.Sunset + night / 2, mg = t.Isha - t.Maghrib;
+    add("Fajr", t.Fajr, t.Sunrise, (t.Fajr + t.Sunrise) / 2, t.Sunrise - 20 * MIN);
+    add("Dhuhr", t.Dhuhr, t.Asr, (t.Dhuhr + t.Asr) / 2, t.Asr - 30 * MIN);
+    add("Asr", t.Asr, t.Sunset, t.Sunset - 40 * MIN, t.Sunset - 15 * MIN);
+    add("Maghrib", t.Maghrib, t.Isha, t.Maghrib + Math.min(20 * MIN, mg * 0.5), t.Isha - Math.min(20 * MIN, mg * 0.25));
+    if (mid > t.Isha) add("Isha", t.Isha, mid, t.Sunset + night / 3, mid - 30 * MIN);
+  });
+  return list.sort((a, b) => a.start - b.start);
+}
+
+function isRamadan(d) {
+  return new Intl.DateTimeFormat("en-u-ca-islamic-umalqura", { month: "numeric" }).formatToParts(d)
+    .find(p => p.type === "month").value === "9";
+}
+
+// Days of fasting, each shown from the Maghrib before it until its own Maghrib (iftar). range: the date of each entry in days.
+function buildFasts(days, range, c) {
+  return days.map((t, i) => t && isRamadan(addDays(range[i], -c.RamadanOffsetDays)) &&
+    { start: days[i - 1]?.Maghrib ?? range[i].getTime(), sehri: t.Fajr, end: t.Maghrib }).filter(Boolean);
+}
+
+function buildForbidden(days, c) {
+  return days.filter(Boolean).flatMap(t => [
+    { name: "Sunrise", start: t.Sunrise, end: t.Sunrise + c.SunriseMinutes * MIN },
+    { name: "Zenith", start: t.Dhuhr - c.ZenithMinutes * MIN, end: t.Dhuhr },
+    { name: "Sunset", start: t.Sunset - c.SunsetMinutes * MIN, end: t.Sunset },
+  ]).filter(f => f.end > f.start).sort((a, b) => a.start - b.start);
+}
+
+// ---- Data ----
+// Storage can be full or disabled: the app still works, only without a cache.
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem("ps:" + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem("ps:" + k, JSON.stringify(v)); } catch { } },
+};
+
+async function getJson(url) {
+  const { host } = new URL(url);
+  const r = await fetch(url, { signal: AbortSignal.timeout(15000) }).catch(() => { throw new Error(`cannot reach ${host}`); });
+  if (!r.ok) throw new Error(`${host} answered ${r.status}`);
+  return r.json();
+}
+
+// A whole year at once ({ "2026-12-23": timings, … }), so prayer times keep working without internet.
+async function loadYear(year) {
+  const { City, Country, Method, Latitude, Longitude } = CONFIG, exact = Latitude != null && Longitude != null;
+  const place = exact ? { latitude: Latitude, longitude: Longitude } : { city: City, country: Country };
+  const key = `year:${year}|${Object.values(place).join("|")}|${Method}`;
+  const hit = store.get(key);
+  if (hit) return hit;
+  const { data } = await getJson(`https://api.aladhan.com/v1/${exact ? "calendar" : "calendarByCity"}/${year}?` +
+    new URLSearchParams({ ...place, method: Method }));
+  const days = {};
+  for (const { date, timings: t } of Object.values(data).flat())
+    days[date.gregorian.date.split("-").reverse().join("-")] =
+      { Fajr: t.Fajr, Sunrise: t.Sunrise, Dhuhr: t.Dhuhr, Asr: t.Asr, Sunset: t.Sunset, Maghrib: t.Maghrib, Isha: t.Isha };
+  if (!Object.keys(days).length) throw new Error("no prayer times received");
+  store.set(key, days);
+  return days;
+}
+
+// Remove past years.
+function prune(today) {
+  try {
+    for (const k of Object.keys(localStorage))
+      if (k.startsWith("ps:year:") && +k.slice(8, 12) < addDays(today, -1).getFullYear()) localStorage.removeItem(k);
+  } catch { }
+}
+
+async function locate() {
+  const { City, Country, Latitude, Longitude } = CONFIG;
+  if (Latitude != null && Longitude != null) return [Latitude, Longitude];
+  const key = `geo:${City}|${Country}`, hit = store.get(key);
+  if (hit) return hit;
+  const iso = Country.length === 2, q = new URLSearchParams({ name: City, count: 10 });
+  if (iso) q.set("countryCode", Country.toUpperCase() === "UK" ? "GB" : Country); // ISO name for the UK
+  const { results } = await getJson("https://geocoding-api.open-meteo.com/v1/search?" + q);
+  if (!results?.length) throw new Error(`city "${City}, ${Country}" not found`);
+  const g = (!iso && results.find(r => r.country?.toLowerCase() === Country.toLowerCase())) || results[0];
+  store.set(key, [g.latitude, g.longitude]);
+  return [g.latitude, g.longitude];
+}
+
+// Readings are kept in °C and km/h and converted when shown.
+async function openMeteo(lat, lon) {
+  const { current: c } = await getJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+    "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day");
+  return { temp: c.temperature_2m, feels: c.apparent_temperature, humidity: c.relative_humidity_2m,
+           wind: c.wind_speed_10m, code: c.weather_code, day: c.is_day === 1 };
+}
+
+async function metNorway(lat, lon) {
+  const j = await getJson(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${+lat.toFixed(4)}&lon=${+lon.toFixed(4)}`);
+  const hours = j.properties.timeseries;
+  const { data } = hours.findLast(h => Date.parse(h.time) <= Date.now()) ?? hours[0];
+  const now = data.instant.details, symbol = data.next_1_hours.summary.symbol_code;
+  return { temp: now.air_temperature, feels: null, humidity: now.relative_humidity,
+           wind: now.wind_speed * 3.6, code: wmoCode(symbol), day: !symbol.endsWith("_night") };
+}
+
+// MET Norway symbol (e.g. "lightrainshowers_day") → the closest WMO code used by describe.
+function wmoCode(symbol) {
+  const s = symbol.split("_")[0], light = s.startsWith("light"), heavy = s.startsWith("heavy"), showers = s.includes("showers");
+  if (s.includes("thunder")) return 95;
+  if (s.includes("sleet")) return 68;
+  if (s.includes("snow")) return showers ? 85 : light ? 71 : heavy ? 75 : 73;
+  if (s.includes("rain")) return showers ? 80 : light ? 61 : heavy ? 65 : 63;
+  return { clearsky: 0, fair: 1, partlycloudy: 2, cloudy: 3, fog: 45 }[s] ?? -1;
+}
+
+const WMO = {
+  0: "☀Clear", 1: "☀Mainly clear", 2: "⛅Partly cloudy", 3: "☁Overcast", 45: "☁Fog", 48: "☁Fog",
+  51: "☂Drizzle", 53: "☂Drizzle", 55: "☂Drizzle", 56: "☂Freezing drizzle", 57: "☂Freezing drizzle",
+  61: "☂Light rain", 63: "☂Rain", 65: "☂Heavy rain", 66: "☂Freezing rain", 67: "☂Freezing rain", 68: "❄Sleet",
+  71: "❄Light snow", 73: "❄Snow", 75: "❄Heavy snow", 77: "❄Snow grains",
+  80: "☂Rain showers", 81: "☂Rain showers", 82: "☂Rain showers", 85: "❄Snow showers", 86: "❄Snow showers",
+  95: "⚡Thunderstorm", 96: "⚡Thunderstorm, hail", 99: "⚡Thunderstorm, hail",
+};
+function describe(code, day) {
+  const s = WMO[code] ?? "·Unknown";
+  // U+FE0E asks for the plain symbol instead of a colour emoji.
+  return [(code <= 1 && code >= 0 && !day ? "☾" : s[0]) + "\uFE0E", s.slice(1)];
+}
+
+// ---- State and loading ----
+let windows = null, forbidden = [], fasts = [], error = null, loading = false, loadedDay = null, retryAt = Infinity;
+const weatherKey = `weather:${CONFIG.City}|${CONFIG.Country}|${CONFIG.Latitude}|${CONFIG.Longitude}`;
+let weather = store.get(weatherKey), weatherError = null, weatherLoading = false;
+let weatherAt = weather ? weather.fetched + 15 * MIN : 0;
+
+async function load() {
+  loading = true;
+  const today = addDays(new Date(), 0);
+  // The next year is fetched ahead so the times never run out while offline.
+  const range = [-1, 0, 1, 2].map(n => addDays(today, n));
+  const years = [...new Set([...range.map(d => d.getFullYear()), today.getFullYear() + 1])];
+  const res = await Promise.allSettled(years.map(loadYear));
+  const loaded = Object.assign({}, ...res.map(r => r.value));
+  const days = range.map(d => parseDay(loaded[dayKey(d)], d));
+  const failed = res.find(r => r.reason);
+  const missing = !days.every(Boolean);
+  error = null;
+  if (missing) {
+    // Never downloaded for this place: calculate instead, and keep retrying the download.
+    try {
+      const [lat, lon] = await locate();
+      range.forEach((d, i) => days[i] ??= parseDay(calcDay(d, lat, lon, CONFIG.Method), d));
+      if (!days[1]) error = "The sun does not rise or set here today";
+    } catch { error = "Offline: connect once, or set Latitude and Longitude in the settings"; }
+  }
+  // Without today's times, tomorrow's Fajr would wrongly show as the next prayer.
+  windows = days[1] ? buildWindows(days) : [];
+  forbidden = days[1] ? buildForbidden(days, CONFIG) : [];
+  fasts = buildFasts(days, range, CONFIG);
+  loadedDay = dayKey(today);
+  retryAt = missing ? Date.now() + 30000 : failed ? Date.now() + 60 * MIN : Infinity;
+  loading = false;
+  prune(today);
+  tick();
+}
+
+async function loadWeather() {
+  weatherLoading = true;
+  try {
+    const [lat, lon] = await locate();
+    let w;
+    try { w = await openMeteo(lat, lon); }
+    catch (first) {
+      try { w = await metNorway(lat, lon); }
+      catch (second) { throw new Error(`${first.message}. Backup: ${second.message}`); }
+    }
+    weather = { ...w, fetched: Date.now() };
+    store.set(weatherKey, weather);
+    weatherAt = Date.now() + 15 * MIN;
+  } catch (e) {
+    weatherError = e.message;
+    weatherAt = Date.now() + MIN;
+  }
+  weatherLoading = false;
+}
+
+// ---- Display ----
+const $ = id => document.getElementById(id);
+const text = (id, s) => { if ($(id).textContent !== s) $(id).textContent = s; };
+const hm = ms => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+function hms(ms, short) {
+  const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600);
+  return (short && !h ? "" : two(h) + ":") + `${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+}
+
+function best(s, color) {
+  text("best", s);
+  $("best").style.cssText = `color:${color};border-color:${color}8c;background:${color}28`;
+}
+
+let zoneKey;
+function ring(progress, color, zones) {
+  $("arc").setAttribute("stroke", color);
+  $("arc").setAttribute("stroke-dasharray", `${clamp(progress, 0.002, 0.9999)} 2`);
+  const key = JSON.stringify(zones);
+  if (key === zoneKey) return;
+  zoneKey = key;
+  $("zones").innerHTML = zones.filter(([a, b]) => b - a > 0.001).map(([a, b, c]) =>
+    `<circle cx="230" cy="230" r="200" pathLength="1" stroke="${c}" stroke-dasharray="0 ${a} ${b - a} 2"/>`).join("");
+}
+
+function showWeather(now) {
+  if (!CONFIG.ShowWeather) return;
+  // Offline, the last reading stays for a day, marked with its time.
+  if (!weather || now - weather.fetched > 1440 * MIN) {
+    text("weather", "");
+    text("weatherInfo", weatherError ? `Weather unavailable: ${weatherError}` : "Loading weather…");
+    return;
+  }
+  const f = CONFIG.TemperatureUnit.toLowerCase().startsWith("f"), deg = c => Math.round(f ? c * 9 / 5 + 32 : c);
+  const [icon, label] = describe(weather.code, weather.day);
+  text("weather", `${icon} ${deg(weather.temp)}°${f ? "F" : "C"}`);
+  text("weatherInfo", [label, weather.feels != null && `feels ${deg(weather.feels)}°`, `${Math.round(weather.humidity)}%`,
+    `wind ${Math.round(f ? weather.wind / 1.609344 : weather.wind)} ${f ? "mph" : "km/h"}`,
+    now - weather.fetched > 30 * MIN && `updated ${hm(weather.fetched)}`].filter(Boolean).join("  ·  "));
+}
+
+function tick() {
+  const d = new Date(), now = d.getTime();
+  text("clock", hm(now));
+  text("date", d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
+  const fast = fasts.find(f => f.start <= now && now < f.end);
+  text("fast", fast ? `Sehri ends ${hm(fast.sehri)}  ·  Iftar ${hm(fast.end)}` : "");
+  // Drift a few pixels every minute to avoid burn-in.
+  $("stage").style.transform = `translate(${d.getMinutes() % 5 * 2 - 4}px, ${Math.floor(d.getMinutes() / 5) % 5 * 2 - 4}px)`;
+
+  if (CONFIG.ShowWeather && !weatherLoading && now >= weatherAt) loadWeather();
+  showWeather(now);
+  // Reload after midnight or retry after an error.
+  if (!loading && (loadedDay !== dayKey(d) || now >= retryAt)) load();
+  if (!windows) return;
+
+  const active = x => x.start <= now && now < x.end;
+  const cur = windows.find(active), forb = forbidden.find(active);
+  const show = (name, next, info, target) => {
+    text("name", name); text("next", next); text("leftInfo", info); text("left", target ? hms(target - now) : "");
+  };
+
+  if (cur) {
+    const F = x => (x - cur.start) / (cur.end - cur.start);
+    const color = now < cur.green ? GREEN : now < cur.red ? ORANGE : RED;
+    ring(F(now), color, [[0, F(cur.green), GREEN], [F(cur.green), F(cur.red), ORANGE], [F(cur.red), 1, RED]]);
+    show(cur.name, `until ${END_LABEL[cur.name]} ${hm(cur.end)}`, `${cur.name} ends in`, cur.end);
+    if (forb) best(`Forbidden · ${forb.name.toLowerCase()} · ${hms(forb.end - now, true)}`, PURPLE);
+    else best(color === GREEN ? `Best time · ${hms(cur.green - now, true)}` : color === ORANGE ? "Best time passed" : "Last minutes", color);
+  } else if (forb) {
+    const nxt = windows.find(w => w.start >= forb.end);
+    ring((now - forb.start) / (forb.end - forb.start), PURPLE, []);
+    show(forb.name, nxt?.start === forb.end ? `${nxt.name} starts ${hm(nxt.start)}` : `ends ${hm(forb.end)}`,
+      "Forbidden time ends in", forb.end);
+    best("Forbidden time · do not pray", PURPLE);
+  } else {
+    const nxt = windows.find(w => w.start > now);
+    best("", GREY);
+    if (!nxt) {
+      ring(0, "none", []);
+      show("No prayer times", error ?? "Check the settings / network", "", 0);
+      return;
+    }
+    const from = windows.findLast(w => w.end <= now)?.end ?? addDays(d, 0).getTime(); // yesterday may be missing
+    const F = x => clamp((x - from) / (nxt.start - from), 0, 1);
+    ring(F(now), GREY, forbidden.filter(f => f.end > from && f.start < nxt.start).map(f => [F(f.start), F(f.end), PURPLE]));
+    show(`Next: ${nxt.name}`, `starts ${hm(nxt.start)}`, `${nxt.name} starts in`, nxt.start);
+  }
+}
+
+// ---- Full screen, keeping the display awake ----
+async function toggle() {
+  try { await (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()); } catch { }
+}
+// The browser drops the lock whenever the page is hidden, so ask again when it returns.
+async function stayAwake() {
+  try { if (document.visibilityState === "visible") await navigator.wakeLock.request("screen"); } catch { /* unsupported */ }
+}
+addEventListener("click", toggle);
+addEventListener("keydown", e => { if (e.key.toLowerCase() === "f" && !e.metaKey && !e.ctrlKey) toggle(); });
+document.addEventListener("visibilitychange", stayAwake);
+addEventListener("online", () => { if (retryAt < Infinity) retryAt = 0; if (weatherError) weatherAt = Math.min(weatherAt, Date.now()); });
+
+stayAwake();
+tick();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>

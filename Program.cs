@@ -12,16 +12,19 @@ using Shapes = System.Windows.Shapes;
 record Config(string City = "Bern", string Country = "CH", int Method = 3,
               int SunriseMinutes = 15, int ZenithMinutes = 10, int SunsetMinutes = 15,
               bool ShowWeather = true, string TemperatureUnit = "celsius",
-              double? Latitude = null, double? Longitude = null);
+              double? Latitude = null, double? Longitude = null, int RamadanOffsetDays = 0);
 
 record Geo(string Key, double Lat, double Lon);
 
-record Weather(string Key, DateTime Fetched, double Temp, double Feels, int Humidity, double Wind, int Code, bool IsDay, bool Fahrenheit);
+record Weather(string Key, DateTime Fetched, double Temp, double? Feels, int Humidity, double Wind, int Code, bool IsDay, bool Fahrenheit);
 
 record Win(string Name, DateTime Start, DateTime End, DateTime GreenEnd, DateTime RedStart);
 
 // A time in which prayer is disliked/forbidden (sunrise, zenith, sunset).
 record Forbidden(string Name, DateTime Start, DateTime End);
+
+// A day of fasting in Ramadan. Shown from the Maghrib before it until its own Maghrib (iftar).
+record Fast(DateTime Start, DateTime Sehri, DateTime End);
 
 static class Store
 {
@@ -29,7 +32,16 @@ static class Store
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PrayerSaver");
     public static string ConfigPath => System.IO.Path.Combine(Dir, "config.json");
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    static readonly HttpClient Http = new(new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All })
+    {
+        Timeout = TimeSpan.FromSeconds(15)
+    };
+
+    // Hand-edited file: forgive key casing, comments and trailing commas.
+    static readonly JsonSerializerOptions Lenient = new()
+    {
+        PropertyNameCaseInsensitive = true, AllowTrailingCommas = true, ReadCommentHandling = JsonCommentHandling.Skip
+    };
 
     public static Config LoadConfig()
     {
@@ -37,7 +49,7 @@ static class Store
         if (!System.IO.File.Exists(ConfigPath))
             System.IO.File.WriteAllText(ConfigPath,
                 JsonSerializer.Serialize(new Config(), new JsonSerializerOptions { WriteIndented = true }));
-        return JsonSerializer.Deserialize<Config>(System.IO.File.ReadAllText(ConfigPath)) ?? new Config();
+        return JsonSerializer.Deserialize<Config>(System.IO.File.ReadAllText(ConfigPath), Lenient) ?? new Config();
     }
 
     static readonly string[] Keys = { "Fajr", "Sunrise", "Dhuhr", "Asr", "Sunset", "Maghrib", "Isha" };
@@ -47,32 +59,114 @@ static class Store
 
     static string Safe(string s) => string.Concat(s.Split(System.IO.Path.GetInvalidFileNameChars())).Trim();
 
-    static Dictionary<string, DateTime> Parse(string json, DateTime d)
+    // AlAdhan calendar (12 months of days) → times per date. A day with unusable times is left out.
+    static Dictionary<DateTime, Dictionary<string, DateTime>> ParseYear(string json)
     {
         using var doc = JsonDocument.Parse(json);
-        var t = doc.RootElement.GetProperty("data").GetProperty("timings");
-        var r = new Dictionary<string, DateTime>();
-        foreach (var k in Keys)
-        {
-            var s = t.GetProperty(k).GetString()!.Substring(0, 5);
-            r[k] = d.Date + TimeSpan.ParseExact(s, "hh\\:mm", CultureInfo.InvariantCulture);
-        }
-        return r;
+        var days = new Dictionary<DateTime, Dictionary<string, DateTime>>();
+        foreach (var month in doc.RootElement.GetProperty("data").EnumerateObject())
+            foreach (var day in month.Value.EnumerateArray())
+                try
+                {
+                    var d = DateTime.ParseExact(day.GetProperty("date").GetProperty("gregorian").GetProperty("date").GetString()!,
+                        "dd-MM-yyyy", CultureInfo.InvariantCulture);
+                    var t = day.GetProperty("timings");
+                    days[d] = InOrder(Keys.ToDictionary(k => k, k => d +
+                        TimeSpan.ParseExact(t.GetProperty(k).GetString()!.Substring(0, 5), "hh\\:mm", CultureInfo.InvariantCulture)));
+                }
+                catch { }
+        return days.Count > 0 ? days : throw new InvalidOperationException("No prayer times received");
     }
 
-    public static async Task<Dictionary<string, DateTime>> LoadDay(DateTime d, Config c)
+    // Far north in summer, sunset and Isha can fall after midnight.
+    static Dictionary<string, DateTime> InOrder(Dictionary<string, DateTime> t)
     {
-        var cache = System.IO.Path.Combine(Dir, $"{D(d, "yyyy-MM-dd")}_{Safe(c.City)}_{Safe(c.Country)}_{c.Method}.json");
+        string[] order = { "Dhuhr", "Asr", "Sunset", "Maghrib", "Isha" };
+        for (int i = 1; i < order.Length; i++)
+            if (t[order[i]] < t[order[i - 1]]) t[order[i]] = t[order[i]].AddDays(1);
+        return t;
+    }
+
+    // Fajr angle, Isha angle or minutes after Maghrib, Maghrib angle or minutes after sunset. Keyed by AlAdhan method.
+    // shortcut: Moonsighting (15) and custom (99) use method 3 offline, add their rules if someone needs them.
+    static readonly Dictionary<int, (double Fajr, double Isha, double IshaMin, double Maghrib, double MaghribMin)> Methods = new()
+    {
+        [0] = (16, 14, 0, 4, 0), [1] = (18, 18, 0, 0, 0), [2] = (15, 15, 0, 0, 0), [3] = (18, 17, 0, 0, 0),
+        [4] = (18.5, 0, 90, 0, 0), [5] = (19.5, 17.5, 0, 0, 0), [7] = (17.7, 14, 0, 4.5, 0),
+        [8] = (19.5, 0, 90, 0, 0), [9] = (18, 17.5, 0, 0, 0), [10] = (18, 0, 90, 0, 0), [11] = (20, 18, 0, 0, 0),
+        [12] = (12, 12, 0, 0, 0), [13] = (18, 17, 0, 0, 0), [14] = (16, 15, 0, 0, 0), [16] = (18.2, 18.2, 0, 0, 0),
+        [17] = (20, 18, 0, 0, 0), [18] = (18, 18, 0, 0, 0), [19] = (18, 17, 0, 0, 0), [20] = (20, 18, 0, 0, 0),
+        [21] = (19, 17, 0, 0, 0), [22] = (18, 0, 77, 0, 3), [23] = (18, 18, 0, 0, 5),
+    };
+
+    // Offline fallback: times for a day from the sun's position (praytimes.org formulas, as used by AlAdhan).
+    // Null when the sun does not rise or set that day.
+    public static Dictionary<string, DateTime>? CalcDay(DateTime d, double lat, double lon, int method)
+    {
+        var m = Methods.TryGetValue(method, out var known) ? known : Methods[3];
+        const double R = Math.PI / 180;
+        static double Mod24(double h) => (h % 24 + 24) % 24;
+        double jd = d.Date.ToOADate() + 2415018.5 - lon / 360;
+        (double Decl, double Noon) Sun(double hour)
+        {
+            double D = jd + hour / 24 - 2451545, g = (357.529 + 0.98560028 * D) * R, q = 280.459 + 0.98564736 * D;
+            double L = (q + 1.915 * Math.Sin(g) + 0.02 * Math.Sin(2 * g)) * R, e = (23.439 - 0.00000036 * D) * R;
+            double ra = Mod24(Math.Atan2(Math.Cos(e) * Math.Sin(L), Math.Cos(L)) / R / 15);
+            return (Math.Asin(Math.Sin(e) * Math.Sin(L)), Mod24(12 - (Mod24(q / 15) - ra)));
+        }
+        // Time at which the sun is `angle` degrees below the horizon, before (-1) or after (+1) noon; NaN if it never is.
+        double At(double angle, double hour, int side)
+        {
+            var (decl, noon) = Sun(hour);
+            return noon + side / 15.0 / R * Math.Acos((-Math.Sin(angle * R) - Math.Sin(decl) * Math.Sin(lat * R)) / (Math.Cos(decl) * Math.Cos(lat * R)));
+        }
+        double sunrise = At(0.833, 6, -1), sunset = At(0.833, 18, 1), night = Mod24(sunrise - sunset);
+        if (double.IsNaN(night)) return null;
+        // Where twilight lasts all night, it is limited to a share of the night (angle-based rule).
+        double Twilight(double angle, double hour, int side)
+        {
+            double from = side < 0 ? sunrise : sunset, limit = angle / 60 * night, t = At(angle, hour, side);
+            return Math.Abs(t - from) <= limit ? t : from + side * limit;
+        }
+        double maghrib = m.Maghrib > 0 ? Twilight(m.Maghrib, 18, 1) : sunset + m.MaghribMin / 60;
+        double asr = At(-Math.Atan(1 / (1 + Math.Tan(Math.Abs(lat * R - Sun(13).Decl)))) / R, 13, 1);
+        double local = TimeZoneInfo.Local.GetUtcOffset(d.Date.AddHours(12)).TotalHours - lon / 15;
+        DateTime T(double h, double minutes = 0) => d.Date.AddMinutes(Math.Floor(Mod24(h + local + (minutes + 0.5) / 60) * 60));
+        // Diyanet adds fixed safety minutes; Umm al-Qura delays Isha by 30 minutes in Ramadan.
+        int tr = method == 13 ? 1 : 0;
+        double ramadan = method == 4 && IsRamadan(d) ? 30 : 0;
+        return InOrder(new()
+        {
+            ["Fajr"] = T(Twilight(m.Fajr, 5, -1)), ["Sunrise"] = T(sunrise, -7 * tr), ["Dhuhr"] = T(Sun(12).Noon, 5 * tr), ["Asr"] = T(asr, 4 * tr),
+            ["Sunset"] = T(sunset, 7 * tr), ["Maghrib"] = T(maghrib, 7 * tr),
+            ["Isha"] = T(m.IshaMin > 0 ? maghrib + m.IshaMin / 60 : Twilight(m.Isha, 18, 1), ramadan),
+        });
+    }
+
+    // A whole year at once, so prayer times keep working without internet.
+    public static async Task<Dictionary<DateTime, Dictionary<string, DateTime>>> LoadYear(int year, Config c)
+    {
+        // Coordinates in the config win over the city name.
+        var at = c.Latitude is double la && c.Longitude is double lo
+            ? (Lat: la.ToString(CultureInfo.InvariantCulture), Lon: lo.ToString(CultureInfo.InvariantCulture)) : default;
+        var place = at.Lat != null ? $"{at.Lat}_{at.Lon}" : $"{Safe(c.City)}_{Safe(c.Country)}";
+        var cache = System.IO.Path.Combine(Dir, $"year-{year}_{place}_{c.Method}.json");
         if (System.IO.File.Exists(cache))
         {
-            try { return Parse(await System.IO.File.ReadAllTextAsync(cache), d); }
+            try { return ParseYear(await System.IO.File.ReadAllTextAsync(cache)); }
             catch { /* corrupt cache: fetch again */ }
         }
-        var url = $"https://api.aladhan.com/v1/timingsByCity/{D(d, "dd-MM-yyyy")}" +
-                  $"?city={Uri.EscapeDataString(c.City)}&country={Uri.EscapeDataString(c.Country)}&method={c.Method}";
-        var json = await Http.GetStringAsync(url);
-        var r = Parse(json, d); // validate before caching
-        await System.IO.File.WriteAllTextAsync(cache, json);
+        var json = await Http.GetStringAsync("https://api.aladhan.com/v1/" + (at.Lat != null
+            ? $"calendar/{year}?latitude={at.Lat}&longitude={at.Lon}"
+            : $"calendarByCity/{year}?city={Uri.EscapeDataString(c.City)}&country={Uri.EscapeDataString(c.Country)}") + $"&method={c.Method}");
+        var r = ParseYear(json); // validate before caching
+        try
+        {
+            // Moving the mouse can end the process mid-write, so never leave a half-written cache.
+            await System.IO.File.WriteAllTextAsync(cache + ".tmp", json);
+            System.IO.File.Move(cache + ".tmp", cache, true);
+        }
+        catch { /* still usable without a cache */ }
         return r;
     }
 
@@ -90,11 +184,12 @@ static class Store
         }
         catch { }
         bool iso = c.Country.Length == 2;
+        var code = c.Country.Equals("UK", StringComparison.OrdinalIgnoreCase) ? "GB" : c.Country; // ISO name for the UK
         var url = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(c.City)}&count=10" +
-                  (iso ? $"&countryCode={Uri.EscapeDataString(c.Country)}" : "");
+                  (iso ? $"&countryCode={Uri.EscapeDataString(code)}" : "");
         using var doc = JsonDocument.Parse(await Http.GetStringAsync(url));
         if (!doc.RootElement.TryGetProperty("results", out var res) || res.GetArrayLength() == 0)
-            throw new InvalidOperationException("City not found for weather");
+            throw new InvalidOperationException($"city \"{c.City}, {c.Country}\" not found");
         var hit = res.EnumerateArray().FirstOrDefault(r => !iso && r.TryGetProperty("country", out var cn) &&
                       string.Equals(cn.GetString(), c.Country, StringComparison.OrdinalIgnoreCase));
         if (hit.ValueKind != JsonValueKind.Object) hit = res[0];
@@ -115,18 +210,31 @@ static class Store
         catch { return null; }
     }
 
-    // Current conditions from Open-Meteo (free, no API key).
+    // Open-Meteo first; MET Norway when it cannot be reached. Both are free and need no API key.
     public static async Task<Weather> LoadWeather(Config c)
     {
         var (lat, lon) = await Locate(c);
         bool f = c.TemperatureUnit.StartsWith("f", StringComparison.OrdinalIgnoreCase);
+        Weather w;
+        try { w = await OpenMeteo(c, lat, lon, f); }
+        catch (Exception first)
+        {
+            try { w = await MetNorway(c, lat, lon, f); }
+            catch (Exception second) { throw new InvalidOperationException($"{first.Message} Backup: {second.Message}"); }
+        }
+        try { await System.IO.File.WriteAllTextAsync(WeatherPath, JsonSerializer.Serialize(w)); } catch { }
+        return w;
+    }
+
+    static async Task<Weather> OpenMeteo(Config c, double lat, double lon, bool f)
+    {
         var url = "https://api.open-meteo.com/v1/forecast" +
                   $"?latitude={lat.ToString(CultureInfo.InvariantCulture)}&longitude={lon.ToString(CultureInfo.InvariantCulture)}" +
                   "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day" +
                   (f ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "");
         using var doc = JsonDocument.Parse(await Http.GetStringAsync(url));
         var cur = doc.RootElement.GetProperty("current");
-        var w = new Weather(WeatherKey(c), DateTime.Now,
+        return new Weather(WeatherKey(c), DateTime.Now,
             cur.GetProperty("temperature_2m").GetDouble(),
             cur.GetProperty("apparent_temperature").GetDouble(),
             (int)Math.Round(cur.GetProperty("relative_humidity_2m").GetDouble()),
@@ -134,8 +242,43 @@ static class Store
             cur.GetProperty("weather_code").GetInt32(),
             cur.GetProperty("is_day").GetInt32() == 1,
             f);
-        try { await System.IO.File.WriteAllTextAsync(WeatherPath, JsonSerializer.Serialize(w)); } catch { }
-        return w;
+    }
+
+    static async Task<Weather> MetNorway(Config c, double lat, double lon, bool f)
+    {
+        // MET Norway requires a User-Agent and at most 4 decimals.
+        using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.met.no/weatherapi/locationforecast/2.0/compact" +
+            $"?lat={lat.ToString("0.####", CultureInfo.InvariantCulture)}&lon={lon.ToString("0.####", CultureInfo.InvariantCulture)}");
+        req.Headers.UserAgent.ParseAdd("PrayerSaver/1.0");
+        using var res = await Http.SendAsync(req);
+        res.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        var hours = doc.RootElement.GetProperty("properties").GetProperty("timeseries").EnumerateArray().ToList();
+        // The forecast can start before the current hour: take the latest entry that has begun.
+        var hour = hours.LastOrDefault(h => h.GetProperty("time").GetDateTimeOffset() <= DateTimeOffset.UtcNow);
+        if (hour.ValueKind != JsonValueKind.Object) hour = hours[0];
+        var data = hour.GetProperty("data");
+        var now = data.GetProperty("instant").GetProperty("details");
+        var symbol = data.GetProperty("next_1_hours").GetProperty("summary").GetProperty("symbol_code").GetString()!;
+        double temp = now.GetProperty("air_temperature").GetDouble(), wind = now.GetProperty("wind_speed").GetDouble(); // °C, m/s
+        return new Weather(WeatherKey(c), DateTime.Now,
+            f ? temp * 9 / 5 + 32 : temp,
+            null, // not provided
+            (int)Math.Round(now.GetProperty("relative_humidity").GetDouble()),
+            wind * (f ? 2.23694 : 3.6),
+            WmoCode(symbol), !symbol.EndsWith("_night"), f);
+    }
+
+    // MET Norway symbol (e.g. "lightrainshowers_day") → the closest WMO code used by Describe.
+    public static int WmoCode(string symbol)
+    {
+        var s = symbol.Split('_')[0];
+        bool light = s.StartsWith("light"), heavy = s.StartsWith("heavy"), showers = s.Contains("showers");
+        if (s.Contains("thunder")) return 95;
+        if (s.Contains("sleet")) return 68;
+        if (s.Contains("snow")) return showers ? 85 : light ? 71 : heavy ? 75 : 73;
+        if (s.Contains("rain")) return showers ? 80 : light ? 61 : heavy ? 65 : 63;
+        return s switch { "clearsky" => 0, "fair" => 1, "partlycloudy" => 2, "cloudy" => 3, "fog" => 45, _ => -1 };
     }
 
     // WMO weather codes → symbol + description.
@@ -152,6 +295,7 @@ static class Store
         63 => ("☂", "Rain"),
         65 => ("☂", "Heavy rain"),
         66 or 67 => ("☂", "Freezing rain"),
+        68 => ("❄", "Sleet"),
         71 => ("❄", "Light snow"),
         73 => ("❄", "Snow"),
         75 => ("❄", "Heavy snow"),
@@ -163,18 +307,15 @@ static class Store
         _ => ("·", "Unknown"),
     };
 
-    // Remove cached days older than yesterday so the folder doesn't grow forever.
+    // Remove past years and the one-day files of earlier versions.
     public static void Prune(DateTime today)
     {
         try
         {
-            foreach (var f in System.IO.Directory.EnumerateFiles(Dir, "????-??-??_*.json"))
-            {
-                var n = System.IO.Path.GetFileName(f);
-                if (DateTime.TryParseExact(n.Substring(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                        DateTimeStyles.None, out var fd) && fd < today.AddDays(-1))
+            foreach (var f in System.IO.Directory.EnumerateFiles(Dir, "????-??-??_*.json")) System.IO.File.Delete(f);
+            foreach (var f in System.IO.Directory.EnumerateFiles(Dir, "year-????_*.json"))
+                if (int.TryParse(System.IO.Path.GetFileName(f).AsSpan(5, 4), out var y) && y < today.AddDays(-1).Year)
                     System.IO.File.Delete(f);
-            }
         }
         catch { /* best effort */ }
     }
@@ -195,9 +336,10 @@ static class Store
         var list = new List<Win>();
         foreach (var (d, t) in days)
         {
-            if (!days.TryGetValue(d.AddDays(1), out var n)) continue;
+            // Tomorrow missing: today's Fajr is within a couple of minutes, and only Isha depends on it.
+            var nextFajr = days.TryGetValue(d.AddDays(1), out var n) ? n["Fajr"] : t["Fajr"].AddDays(1);
 
-            var night = n["Fajr"] - t["Sunset"];
+            var night = nextFajr.ToUniversalTime() - t["Sunset"].ToUniversalTime(); // real length when the clocks change
             var mid = t["Sunset"] + night / 2;
             var third = t["Sunset"] + night / 3;
 
@@ -218,6 +360,13 @@ static class Store
         }
         return list.OrderBy(w => w.Start).ToList();
     }
+
+    static bool IsRamadan(DateTime d) => new UmAlQuraCalendar().GetMonth(d) == 9;
+
+    public static List<Fast> BuildFasts(Dictionary<DateTime, Dictionary<string, DateTime>> days, Config c) =>
+        days.Where(d => IsRamadan(d.Key.AddDays(-c.RamadanOffsetDays)))
+            .Select(d => new Fast(days.TryGetValue(d.Key.AddDays(-1), out var eve) ? eve["Maghrib"] : d.Key, d.Value["Fajr"], d.Value["Maghrib"]))
+            .ToList();
 
     public static List<Forbidden> BuildForbidden(Dictionary<DateTime, Dictionary<string, DateTime>> days, Config c)
     {
@@ -242,17 +391,20 @@ class SaverWindow : Window
 {
     List<Win>? wins;
     List<Forbidden> forbidden = new();
+    List<Fast> fasts = new();
     string? error;
-    bool loading;
+    bool loading, incomplete, missing;
     DateTime loadedDay, retryAt = DateTime.MaxValue;
     Config cfg = new();
-    Weather? weather, shownWeather;
+    Weather? weather;
     bool weatherLoading;
+    string? weatherError;
     DateTime weatherAt = DateTime.MaxValue;
     object? zoneKey;
     double drawn = -1;
     Color drawnCol;
-    readonly TextBlock name, countdown, best, next, clock, dateTb, weatherTb;
+    readonly TextBlock name, countdown, best, next, clock, dateTb, fastTb, weatherTb, weatherInfo, countdownInfo;
+    readonly TranslateTransform shift = new();
     readonly Border bestPill;
     readonly Shapes.Path arc;
     readonly Shapes.Path[] zones;
@@ -293,6 +445,25 @@ class SaverWindow : Window
         HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center
     };
 
+    // Caption above a large value, anchored to a bottom corner of the screen.
+    static StackPanel Corner(HorizontalAlignment side, double maxWidth, TextBlock caption, TextBlock value)
+    {
+        var p = new StackPanel
+        {
+            HorizontalAlignment = side, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(48), MaxWidth = maxWidth
+        };
+        foreach (var tb in new[] { caption, value })
+        {
+            tb.HorizontalAlignment = side;
+            tb.TextAlignment = side == HorizontalAlignment.Left ? TextAlignment.Left : TextAlignment.Right;
+            tb.TextWrapping = TextWrapping.Wrap;
+            p.Children.Add(tb);
+        }
+        value.FontWeight = FontWeights.Light;
+        return p;
+    }
+
     public SaverWindow()
     {
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; Topmost = true;
@@ -301,21 +472,24 @@ class SaverWindow : Window
         Left = SystemParameters.VirtualScreenLeft; Top = SystemParameters.VirtualScreenTop;
         Width = SystemParameters.VirtualScreenWidth; Height = SystemParameters.VirtualScreenHeight;
 
-        var root = new Canvas();
+        var root = new Canvas { RenderTransform = shift };
 
-        double cx = SystemParameters.PrimaryScreenWidth / 2 - SystemParameters.VirtualScreenLeft;
-        double cy = SystemParameters.PrimaryScreenHeight / 2 - SystemParameters.VirtualScreenTop + 100;
+        // The stage covers the primary monitor; it shrinks when the screen is too short for the layout.
+        double scale = Math.Min(1, SystemParameters.PrimaryScreenHeight / 760);
+        double w = SystemParameters.PrimaryScreenWidth / scale, h = SystemParameters.PrimaryScreenHeight / scale;
+        var stage = new Grid { Width = w, Height = h, LayoutTransform = new ScaleTransform(scale, scale) };
+        Canvas.SetLeft(stage, -SystemParameters.VirtualScreenLeft);
+        Canvas.SetTop(stage, -SystemParameters.VirtualScreenTop);
 
-        var box = new Grid { Width = 460, Height = 460 };
-        Canvas.SetLeft(box, cx - 230);
-        Canvas.SetTop(box, cy - 230);
+        // Centred, 100 below the middle to leave room for the clock.
+        var box = new Grid { Width = 460, Height = 460, Margin = new Thickness(0, 200, 0, 0) };
 
         var ring = new Canvas { Width = 460, Height = 460 };
         var track = new Shapes.Ellipse
         {
-            Width = 400, Height = 400, Stroke = new SolidColorBrush(Color.FromRgb(34, 34, 34)), StrokeThickness = 14
+            Width = 414, Height = 414, Stroke = new SolidColorBrush(Color.FromRgb(34, 34, 34)), StrokeThickness = 14
         };
-        Canvas.SetLeft(track, 30); Canvas.SetTop(track, 30);
+        Canvas.SetLeft(track, 23); Canvas.SetTop(track, 23);
         arc = new Shapes.Path { StrokeThickness = 14, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
 
         ring.Children.Add(track);
@@ -327,8 +501,11 @@ class SaverWindow : Window
         }
         ring.Children.Add(arc);
 
-        name = Tb(52, Brushes.White); countdown = Tb(38, Brushes.White);
-        next = Tb(20, Brushes.Gray);
+        name = Tb(52, Brushes.White); countdown = Tb(56, Brushes.White);
+        var soft = B(Color.FromRgb(170, 170, 170));
+        next = Tb(20, soft);
+        next.MaxWidth = 340; next.TextWrapping = TextWrapping.Wrap; // error messages can be long
+        countdownInfo = Tb(20, soft);
 
         best = Tb(20, Brushes.White);
         best.FontWeight = FontWeights.SemiBold;
@@ -345,23 +522,28 @@ class SaverWindow : Window
         };
 
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        sp.Children.Add(name); sp.Children.Add(countdown); sp.Children.Add(bestPill); sp.Children.Add(next);
+        sp.Children.Add(name); sp.Children.Add(bestPill); sp.Children.Add(next);
 
         box.Children.Add(ring); box.Children.Add(sp);
 
         clock = Tb(88, Brushes.White);
         clock.FontWeight = FontWeights.Light;
-        dateTb = Tb(28, new SolidColorBrush(Color.FromRgb(170, 170, 170)));
-        var head = new StackPanel { Width = 900 };
-        weatherTb = Tb(24, new SolidColorBrush(Color.FromRgb(140, 140, 140)));
-        weatherTb.FontFamily = new FontFamily("Segoe UI, Segoe UI Symbol");
-        weatherTb.Margin = new Thickness(0, 6, 0, 0);
-        head.Children.Add(clock); head.Children.Add(dateTb); head.Children.Add(weatherTb);
-        Canvas.SetLeft(head, cx - 450);
-        Canvas.SetTop(head, cy - 200 - 255);
+        dateTb = Tb(28, soft);
+        var head = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, h / 2 - 355, 0, 0) };
+        fastTb = Tb(24, Brushes.White);
+        fastTb.Margin = new Thickness(0, 10, 0, 0);
+        head.Children.Add(clock); head.Children.Add(dateTb); head.Children.Add(fastTb);
 
-        root.Children.Add(head);
-        root.Children.Add(box);
+        weatherTb = Tb(56, Brushes.White);
+        weatherTb.FontFamily = new FontFamily("Segoe UI, Segoe UI Symbol");
+        weatherInfo = Tb(20, soft);
+
+        double side = Math.Max(200, w / 2 - 230 - 48 - 24); // free width beside the ring
+        stage.Children.Add(head);
+        stage.Children.Add(box);
+        stage.Children.Add(Corner(HorizontalAlignment.Left, side, countdownInfo, countdown));
+        stage.Children.Add(Corner(HorizontalAlignment.Right, side, weatherInfo, weatherTb));
+        root.Children.Add(stage);
         Content = root;
 
         MouseMove += (_, e) =>
@@ -386,22 +568,25 @@ class SaverWindow : Window
             weather = await Store.LoadWeather(cfg);
             weatherAt = DateTime.Now.AddMinutes(15);
         }
-        catch { weatherAt = DateTime.Now.AddMinutes(5); }
+        catch (Exception ex) { weatherError = ex.Message; weatherAt = DateTime.Now.AddMinutes(1); }
         finally { weatherLoading = false; }
     }
 
     void ShowWeather(DateTime now)
     {
-        // Hide readings older than 3 hours rather than show stale weather.
-        var w = weather != null && now - weather.Fetched <= TimeSpan.FromHours(3) ? weather : null;
-        if (ReferenceEquals(w, shownWeather) && (w != null || weatherTb.Text.Length == 0)) return;
-        shownWeather = w;
-        if (w is null) { weatherTb.Text = ""; return; }
+        // Offline, the last reading stays for a day, marked with its time.
+        var w = weather != null && now - weather.Fetched <= TimeSpan.FromHours(24) ? weather : null;
+        if (w is null)
+        {
+            weatherTb.Text = "";
+            weatherInfo.Text = !cfg.ShowWeather ? "" : weatherError != null ? $"Weather unavailable: {weatherError}" : "Loading weather…";
+            return;
+        }
         var (icon, text) = Store.Describe(w.Code, w.IsDay);
-        var u = w.Fahrenheit ? "°F" : "°C";
         var wind = w.Fahrenheit ? "mph" : "km/h";
-        weatherTb.Text = $"{icon}  {Math.Round(w.Temp):0}{u}  {text}  ·  feels {Math.Round(w.Feels):0}°" +
-                         $"  ·  {w.Humidity}%  ·  wind {Math.Round(w.Wind):0} {wind}";
+        weatherTb.Text = $"{icon} {Math.Round(w.Temp):0}{(w.Fahrenheit ? "°F" : "°C")}";
+        weatherInfo.Text = $"{text}{(w.Feels is double feels ? $"  ·  feels {Math.Round(feels):0}°" : "")}  ·  {w.Humidity}%  ·  wind {Math.Round(w.Wind):0} {wind}" +
+                           (now - w.Fetched > TimeSpan.FromMinutes(30) ? $"  ·  updated {w.Fetched:HH:mm}" : "");
     }
 
     async Task Load()
@@ -411,20 +596,6 @@ class SaverWindow : Window
         try
         {
             cfg = Store.LoadConfig();
-            var offs = new[] { -1, 0, 1, 2 };
-            var tasks = offs.Select(o => Store.LoadDay(today.AddDays(o), cfg)).ToArray();
-            try { await Task.WhenAll(tasks); } catch { /* inspected per task below */ }
-
-            var days = new Dictionary<DateTime, Dictionary<string, DateTime>>();
-            string? err = null;
-            for (int i = 0; i < offs.Length; i++)
-            {
-                if (tasks[i].IsCompletedSuccessfully) days[today.AddDays(offs[i])] = tasks[i].Result;
-                else if (offs[i] == 0) err = tasks[i].Exception?.GetBaseException().Message ?? "Failed to load";
-            }
-            error = err;
-            wins = Store.BuildWindows(days);
-            forbidden = Store.BuildForbidden(days, cfg);
             if (cfg.ShowWeather && weatherAt == DateTime.MaxValue)
             {
                 // Show the last reading right away; fetch a new one if it is older than 15 min.
@@ -432,17 +603,46 @@ class SaverWindow : Window
                 if (weather?.Key != Store.WeatherKey(cfg)) weather = null; // city or unit changed
                 weatherAt = weather?.Fetched.AddMinutes(15) ?? DateTime.MinValue;
             }
+            // The next year is fetched ahead so the times never run out while offline.
+            var range = new[] { -1, 0, 1, 2 }.Select(o => today.AddDays(o)).ToArray();
+            var tasks = range.Select(d => d.Year).Append(today.Year + 1).Distinct().Select(y => Store.LoadYear(y, cfg)).ToArray();
+            try { await Task.WhenAll(tasks); } catch { /* inspected below */ }
+
+            var loaded = tasks.Where(t => t.IsCompletedSuccessfully).SelectMany(t => t.Result).ToDictionary(d => d.Key, d => d.Value);
+            var days = range.Where(loaded.ContainsKey).ToDictionary(d => d, d => loaded[d]);
+            var failed = tasks.FirstOrDefault(t => !t.IsCompletedSuccessfully);
+            incomplete = failed != null;
+            string? err = null;
+            missing = days.Count < range.Length;
+            if (missing)
+            {
+                // Never downloaded for this place: calculate instead, and keep retrying the download.
+                try
+                {
+                    var (lat, lon) = await Store.Locate(cfg);
+                    foreach (var d in range.Where(d => !days.ContainsKey(d)))
+                        if (Store.CalcDay(d, lat, lon, cfg.Method) is { } calculated) days[d] = calculated;
+                    if (!days.ContainsKey(today)) err = "The sun does not rise or set here today";
+                }
+                catch { err = "Offline: connect once, or set Latitude and Longitude in config.json"; }
+            }
+            error = err;
+            // Without today's times, tomorrow's Fajr would wrongly show as the next prayer.
+            wins = days.ContainsKey(today) ? Store.BuildWindows(days) : new();
+            forbidden = Store.BuildForbidden(days, cfg);
+            fasts = Store.BuildFasts(days, cfg);
             Store.Prune(today);
         }
         catch (Exception ex)
         {
             error = ex.Message;
+            weatherError ??= ex.Message; // unreadable config: weather cannot load either
             wins ??= new();
         }
         finally
         {
             loadedDay = today;
-            retryAt = error != null ? DateTime.Now.AddMinutes(5) : DateTime.MaxValue;
+            retryAt = error != null || missing ? DateTime.Now.AddSeconds(30) : incomplete ? DateTime.Now.AddHours(1) : DateTime.MaxValue;
             zoneKey = null;
             loading = false;
         }
@@ -492,6 +692,13 @@ class SaverWindow : Window
         clock.Text = now.ToString("HH:mm");
         dateTb.Text = now.ToString("dddd, d MMMM yyyy", CultureInfo.CurrentCulture);
 
+        var fast = fasts.FirstOrDefault(f => f.Start <= now && now < f.End);
+        fastTb.Text = fast is null ? "" : $"Sehri ends {fast.Sehri:HH:mm}  ·  Iftar {fast.End:HH:mm}";
+
+        // Drift a few pixels every minute to avoid burn-in.
+        shift.X = now.Minute % 5 * 2 - 4;
+        shift.Y = now.Minute / 5 % 5 * 2 - 4;
+
         if (cfg.ShowWeather && !weatherLoading && now >= weatherAt) _ = LoadWeather();
         ShowWeather(now);
 
@@ -505,7 +712,7 @@ class SaverWindow : Window
             HideZones(); HideBest();
             arc.Data = ArcGeo(spin, spin + 0.25);
             drawn = -1;
-            name.Text = "Loading…"; countdown.Text = ""; next.Text = "";
+            name.Text = "Loading…"; countdown.Text = ""; countdownInfo.Text = ""; next.Text = "";
             return;
         }
 
@@ -521,6 +728,7 @@ class SaverWindow : Window
             SetZones(("win", cur), (0, F(cur.GreenEnd), Green), (F(cur.GreenEnd), F(cur.RedStart), Orange), (F(cur.RedStart), 1, Red));
             target = cur.End;
             name.Text = cur.Name;
+            countdownInfo.Text = $"{cur.Name} ends in";
             next.Text = $"until {EndLabel[cur.Name]} {cur.End:HH:mm}";
 
             col = now < cur.GreenEnd ? Green : now < cur.RedStart ? Orange : Red;
@@ -541,6 +749,7 @@ class SaverWindow : Window
             col = Purple;
             SetZones(("forbidden", forb));
             name.Text = forb.Name;
+            countdownInfo.Text = "Forbidden time ends in";
             SetBest("Forbidden time · do not pray", Purple);
             var nxt = wins.FirstOrDefault(w => w.Start >= forb.End);
             next.Text = nxt != null && nxt.Start == forb.End
@@ -552,22 +761,24 @@ class SaverWindow : Window
             var nxt = wins.FirstOrDefault(w => w.Start > now);
             var prev = wins.LastOrDefault(w => w.End <= now);
             HideBest();
-            if (nxt is null || prev is null)
+            if (nxt is null)
             {
-                name.Text = "No prayer times"; countdown.Text = "";
+                name.Text = "No prayer times"; countdown.Text = ""; countdownInfo.Text = "";
                 next.Text = error ?? "Check config.json / network";
                 arc.Data = null; drawn = -1; HideZones();
                 return;
             }
-            double total = (nxt.Start - prev.End).TotalSeconds;
-            double F(DateTime x) => Math.Clamp((x - prev.End).TotalSeconds / total, 0, 1);
+            var from = prev?.End ?? now.Date; // yesterday may be missing
+            double total = (nxt.Start - from).TotalSeconds;
+            double F(DateTime x) => Math.Clamp((x - from).TotalSeconds / total, 0, 1);
             t = F(now);
             target = nxt.Start;
             col = Grey;
             // Mark the upcoming forbidden times inside this gap (e.g. sunrise and zenith before Dhuhr).
-            SetZones(("gap", prev), forbidden.Where(f => f.End > prev.End && f.Start < nxt.Start)
+            SetZones(("gap", from), forbidden.Where(f => f.End > from && f.Start < nxt.Start)
                                     .Select(f => (F(f.Start), F(f.End), Purple)).ToArray());
             name.Text = $"Next: {nxt.Name}";
+            countdownInfo.Text = $"{nxt.Name} starts in";
             next.Text = $"starts {nxt.Start:HH:mm}";
         }
 

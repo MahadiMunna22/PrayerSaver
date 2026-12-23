@@ -4,11 +4,13 @@
 A free, open-source Windows screensaver that shows Islamic prayer times, a live countdown ring and a "best time to pray" reminder.</p>
 
 <p align="center">
-  <img src="./screenshots/SS1.png" width="24%" alt="PrayerSaver prayer reminder screenshot 1"/>
-  <img src="./screenshots/SS2.png" width="24%" alt="PrayerSaver prayer reminder screenshot 2"/>
-  <img src="./screenshots/SS3.png" width="24%" alt="PrayerSaver prayer reminder screenshot 3"/>
-  <img src="./screenshots/SS4.png" width="24%" alt="PrayerSaver prayer reminder screenshot 4"/>
+  <img src="./screenshots/SS1.png" width="24%" alt="PrayerSaver: Dhuhr in its best time, with the remaining time and weather"/>
+  <img src="./screenshots/SS2.png" width="24%" alt="PrayerSaver: Asr during the forbidden time before sunset"/>
+  <img src="./screenshots/SS3.png" width="24%" alt="PrayerSaver: Countdown to the next prayer"/>
+  <img src="./screenshots/SS4.png" width="24%" alt="PrayerSaver: Ramadan, with the end of sehri and iftar"/>
 </p>
+
+<p align="center"><sub>Best time · Forbidden time · Next prayer · Ramadan. Taken with the macOS/Linux version; the Windows screensaver has the same layout.</sub></p>
 
 <p align="center">
   <a href="../../releases">Download</a> ·
@@ -31,12 +33,14 @@ Walk away from your desk, come back, and you already know what to do next.
 ## Features
 
 - Live progress ring with green, orange and red zones
-- Large clock and date, plus "best time" and window countdowns
-- Current temperature and weather (conditions, feels-like, humidity, wind) from [Open-Meteo](https://open-meteo.com), free and keyless
-- Prayer times for your city from the [AlAdhan API](https://aladhan.com/prayer-times-api), cached daily for offline use
+- Large clock and date, a "best time" countdown in the ring and the remaining time at the bottom left
+- At the bottom right, current temperature and weather (conditions, feels-like, humidity, wind) from [Open-Meteo](https://open-meteo.com), with [MET Norway](https://api.met.no) as an automatic backup, both free and keyless
+- Prayer times for your city from the [AlAdhan API](https://aladhan.com/prayer-times-api), saved for this year and next so they work offline
 - Native Windows screensaver (`.scr`) built with C# and WPF
 - Free and open source, no account or tracking
+- Single-file full-screen version for macOS and Linux (`PrayerSaver.html`)
 - Marks forbidden prayer times at sunrise, zenith and sunset
+- In Ramadan, shows when sehri ends and the time of iftar under the date
 - Reloads at midnight, so it keeps working if left running for days
 - Exits on any key, click or larger mouse movement
 
@@ -62,15 +66,15 @@ Purple marks the times when prayer is forbidden (makruh):
 | Zenith (zawal) | 10 min before Dhuhr | Purple ring, then "Dhuhr starts …" |
 | Sunset | 15 min before sunset | Pill inside the Asr window, "Forbidden · sunset" |
 
-Between Fajr and Dhuhr, the grey ring shows the upcoming sunrise and zenith spans as purple segments. You can change the spans in `config.json` (see below). Set a value to `0` to hide that time. These are practical defaults, not a fatwa, and scholars differ. Adjust them in `Store.BuildWindows` (`Program.cs`), and always verify times with your local mosque.
+Between Fajr and Dhuhr, the grey ring shows the upcoming sunrise and zenith spans as purple segments. You can change the spans in `config.json` (see below). Set a value to `0` to hide that time. These are practical defaults, not a fatwa, and scholars differ. Adjust them in `Store.BuildWindows` (`Program.cs`) or `buildWindows` (`PrayerSaver.html`), and always verify times with your local mosque.
 
 ## Get started
 
-**Requirements:** Windows 10/11 (x64) with the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
+**Requirements:** Windows 10/11 (x64). `PrayerSaver.scr` also needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0); `PrayerSaver-standalone.scr` has everything built in.
 
 ### Option A: Download
 
-1. Get `PrayerSaver.scr` from the [Releases](../../releases) page.
+1. Get `PrayerSaver-standalone.scr` (or the smaller `PrayerSaver.scr`) from the [Releases](../../releases) page.
 2. Continue with **Install** below.
 
 ### Option B: Build from source
@@ -82,7 +86,7 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile
 cp bin/Release/net10.0-windows/win-x64/publish/PrayerSaver.exe PrayerSaver.scr
 ```
 
-On Windows, use `copy` instead of `cp`. For a build with no runtime dependency, use `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`.
+On Windows, use `copy` instead of `cp`. For a build with no runtime dependency, use `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true`.
 
 ### Install
 
@@ -91,7 +95,17 @@ On Windows, use `copy` instead of `cp`. For a build with no runtime dependency, 
 3. Right-click the file and choose **Install**, or pick it in **Settings > Personalization > Lock screen > Screen saver**.
 4. Set **Wait** to the idle time you want.
 
-### Set your city
+### macOS and Linux
+
+`PrayerSaver.html` is the same screen as a single file, with nothing to install. It is a full-screen page, not a system screensaver, so you open it yourself.
+
+1. Download `PrayerSaver.html` and open it in an up-to-date Chrome, Edge, Firefox or Safari.
+2. Click, or press `F`, for full screen. Click again or press `Esc` to leave. Your browser's own shortcut works too (`Ctrl+Cmd+F` on macOS, `F11` on Linux).
+3. To set your city, open the file in a text editor and change `CONFIG` near the top of the script. The names match `config.json` below.
+
+It asks the browser to keep the display awake while it is visible.
+
+### Set your city (Windows)
 
 Run `PrayerSaver.scr` without arguments to open `%AppData%\PrayerSaver\config.json`:
 
@@ -103,9 +117,23 @@ Run `PrayerSaver.scr` without arguments to open `%AppData%\PrayerSaver\config.js
 }
 ```
 
-`Method` is an [AlAdhan calculation method](https://aladhan.com/calculation-methods) ID (e.g. `2` ISNA, `3` MWL, `4` Umm al-Qura, `13` Diyanet). Keys are case-sensitive. The `*Minutes` keys are optional and set the forbidden-time spans. Cached days are keyed by city, country and method, and old ones are deleted automatically.
+`Method` is an [AlAdhan calculation method](https://aladhan.com/calculation-methods) ID (e.g. `2` ISNA, `3` MWL, `4` Umm al-Qura, `13` Diyanet). The `*Minutes` keys are optional and set the forbidden-time spans. Prayer times are saved per year, city, country and method, and past years are deleted automatically.
 
-Weather updates every 15 minutes and is looked up from your `City` and `Country`. Set `TemperatureUnit` to `"fahrenheit"` for °F and mph, or `ShowWeather` to `false` to hide it. If the wrong place is found, add `"Latitude": 46.95, "Longitude": 7.45` with your own coordinates.
+Weather updates every 15 minutes and is looked up from your `City` and `Country`. Set `TemperatureUnit` to `"fahrenheit"` for °F and mph, or `ShowWeather` to `false` to hide it. If the wrong place is found, or to work in a place without internet, add `"Latitude": 46.95, "Longitude": 7.45` with your own coordinates. They replace the city for both weather and prayer times.
+
+### Ramadan
+
+During Ramadan, the end of sehri (Fajr) and iftar (Maghrib) appear under the date. After iftar they switch to the next day, so they also show on the evening before the first fast. Some mosques stop sehri a few minutes before Fajr, so follow yours.
+
+The dates follow the Umm al-Qura (Saudi) calendar. If Ramadan starts one day later where you live, set `"RamadanOffsetDays": 1`; use `-1` if it starts a day earlier.
+
+## Offline use
+
+After one connection, PrayerSaver saves the prayer times of your city for this year and next, and they keep working without internet.
+
+Never online, or changed city while offline? Set `Latitude` and `Longitude` and the times are calculated on your computer until they can be downloaded. Calculated times match the downloaded ones to the minute in most places, except Asr, which can differ by up to 3 minutes (more in the far north). Method 15 (Moonsighting) falls back to method 3. Your computer must be set to the time zone of the place.
+
+Weather needs a connection: offline, the last reading stays for up to 24 hours, marked with the time it was updated.
 
 ## Good to know
 
@@ -161,6 +189,8 @@ Then run `powercfg /requests` again. `DISPLAY` and `SYSTEM` should show `None`.
 ### Other issues
 
 - **Test the screensaver on its own:** run `PrayerSaver.scr /s` in a terminal. If it works there but not from idle, the problem is in the two steps above, not in PrayerSaver. Do not lock the PC with `Win + L` while testing.
+- **An old version still shows:** Windows keeps running the file you installed. Replace that copy with the new `PrayerSaver.scr`, then select it again in the screen saver settings.
+- **"Weather unavailable" or "No prayer times":** check `config.json` and your connection. Prayer times are retried every 30 seconds and weather every minute.
 - **Nothing appears:** confirm the .NET Desktop Runtime is installed.
 - **Build error `NETSDK1136`:** the target framework must end in `-windows`.
 
