@@ -115,11 +115,10 @@ sh prayersaver.sh install 5
 It opens full screen after that time without input and closes on any key or mouse movement. It starts again each time you sign in, waits while a video or call keeps the screen on, and lets the display turn off and lock as usual.
 
 - Run the same command again to change the minutes, or after editing `PrayerSaver.html`, because it uses its own copy.
-- Go online the first time it opens, so it can save the prayer times. It uses its own browser profile.
+- Go online the first time it opens, so it can save the prayer times. It keeps its own copy, separate from your browser's.
 - `sh prayersaver.sh now` opens it right away, and `sh prayersaver.sh uninstall` removes it.
-- Needs Chrome, Chromium, Edge, Brave or Firefox.
-- On macOS, set the system screen saver to **Never** or to a longer time.
-- On Linux it works on GNOME. Other desktops need an X11 session and the `xprintidle` package.
+- On macOS it needs no browser. With several monitors, the others turn black. Set the system screen saver to **Never** or to a longer time.
+- On Linux it needs Chrome, Chromium, Edge, Brave or Firefox, and works on GNOME. Other desktops need an X11 session and the `xprintidle` package.
 - GNOME turns the screen off after 5 minutes by default. Set **Settings → Power → Screen Blank** to a longer time than the one you install with, or you will not see it.
 - It cannot run on the login screen, where nobody is signed in.
 

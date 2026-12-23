@@ -43,33 +43,53 @@ busy() {
 }
 
 browser() {
-  if [ $mac ]; then
-    for app in "Google Chrome" Chromium "Microsoft Edge" "Brave Browser" Firefox; do
-      for exe in "/Applications/$app.app/Contents/MacOS/"*; do
-        case ${exe##*/} in "$app"|firefox) echo "$exe"; return ;; esac
-      done
-    done
-  else
-    for exe in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge brave-browser firefox; do
-      command -v $exe && return
-    done
-  fi
+  for exe in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge brave-browser firefox; do
+    command -v $exe && return
+  done
 }
 
-# Opens the page and waits for input. The browser gets its own profile, so your open windows and tabs are not touched.
+# Shows a page above everything on the main screen, black on the others. Browsers on macOS sometimes ignore a request for full screen.
+mac_window() {
+  exec osascript -l JavaScript - "$1" <<'EOF'
+ObjC.import("Cocoa"); ObjC.import("WebKit");
+function run([url]) {
+  const app = $.NSApplication.sharedApplication, screens = $.NSScreen.screens;
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  for (let i = 0; i < screens.count; i++) {
+    const w = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(screens.objectAtIndex(i).frame, 0, $.NSBackingStoreBuffered, false);
+    w.level = 1000; // screen saver level, above the Dock and menu bar
+    w.collectionBehavior = $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorFullScreenAuxiliary;
+    w.backgroundColor = $.NSColor.blackColor;
+    if (i === 0) {
+      const web = $.WKWebView.alloc.initWithFrameConfiguration(w.contentView.bounds, $.WKWebViewConfiguration.alloc.init);
+      const file = $.NSURL.URLWithString(url);
+      web.loadFileURLAllowingReadAccessToURL(file, file);
+      w.contentView = web;
+    }
+    w.orderFrontRegardless;
+  }
+  app.activateIgnoringOtherApps(true); // so the key that closes it is not typed into another app
+  $.NSCursor.setHiddenUntilMouseMoves(true);
+  app.run;
+}
+EOF
+}
+
+# Opens the page and waits for input. On Linux the browser gets its own profile, so your open windows and tabs are not touched.
 show() {
-  exe=$(browser); [ -n "$exe" ] || die "No supported browser found (Chrome, Chromium, Edge, Brave or Firefox)."
+  exe=; [ $mac ] || exe=$(browser); [ -n "$mac$exe" ] || die "No supported browser found (Chrome, Chromium, Edge, Brave or Firefox)."
   url="file://$(echo "$1/PrayerSaver.html" | sed 's/%/%25/g; s/ /%20/g; s/#/%23/g')#saver"
-  mkdir -p "$dir"
   case $exe in
+    '') mac_window "$url" & ;;
     *firefox)
       mkdir -p "$dir/firefox"
       printf 'user_pref("%s", %s);\n' browser.aboutwelcome.enabled false browser.shell.checkDefaultBrowser false \
         datareporting.policy.dataSubmissionEnabled false browser.sessionstore.resume_from_crash false termsofuse.bypassNotification true > "$dir/firefox/user.js"
       "$exe" --no-remote --profile "$dir/firefox" --kiosk "$url" >/dev/null 2>&1 & ;;
     *)
+      mkdir -p "$dir"
       "$exe" --user-data-dir="$dir/chrome" --no-first-run --no-default-browser-check --hide-crash-restore-bubble \
-        --use-mock-keychain --password-store=basic --kiosk "$url" >/dev/null 2>&1 & ;;
+        --password-store=basic --kiosk "$url" >/dev/null 2>&1 & ;;
   esac
   pid=$!
   trap 'kill $pid 2>/dev/null' EXIT
@@ -96,7 +116,7 @@ case ${1:-} in
     case $min in *[!0-9]*|''|0*) die "Minutes must be a whole number, 1 or more." ;; esac
     [ -f "$here/PrayerSaver.html" ] || die "PrayerSaver.html must be in the same folder as this script."
     [ "$here" != "$dir" ] || die "Run the original script, not the installed copy."
-    [ -n "$(browser)" ] || die "No supported browser found (Chrome, Chromium, Edge, Brave or Firefox)."
+    [ -n "$mac$(browser)" ] || die "No supported browser found (Chrome, Chromium, Edge, Brave or Firefox)."
     [ -n "$(idle)" ] || die "This desktop does not report idle time. GNOME works as is; other desktops need an X11 session and the xprintidle package."
     stop
     mkdir -p "$dir" "$(dirname "$agent")" && cp "$here/PrayerSaver.html" "$here/prayersaver.sh" "$dir/" || exit 1

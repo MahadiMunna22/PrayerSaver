@@ -441,6 +441,7 @@ document.addEventListener("visibilitychange", stayAwake);
 addEventListener("online", () => { if (retryAt < Infinity) retryAt = 0; if (weatherError) weatherAt = Math.min(weatherAt, Date.now()); });
 
 stayAwake();
+if (location.hash === "#saver") $("hint").remove();
 tick();
 setInterval(tick, 1000);
 </script>
