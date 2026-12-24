@@ -11,6 +11,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 label=prayersaver
 mac=; [ "$(uname)" = Darwin ] && mac=1
 
+# Over SSH or on a text console the browser has no screen to open on, so take the desktop's from the systemd user session.
+[ "$mac${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] ||
+  export $(systemctl --user show-environment 2>/dev/null | grep -E '^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE)=') >/dev/null
+
 # The installed copy lives here: macOS keeps background scripts out of Documents, and snap browsers cannot read hidden folders.
 if [ $mac ]; then
   dir="$HOME/Library/Application Support/PrayerSaver"; agent="$HOME/Library/LaunchAgents/$label.plist"
@@ -84,16 +88,18 @@ show() {
     *firefox)
       mkdir -p "$dir/firefox"
       printf 'user_pref("%s", %s);\n' browser.aboutwelcome.enabled false browser.shell.checkDefaultBrowser false \
-        datareporting.policy.dataSubmissionEnabled false browser.sessionstore.resume_from_crash false termsofuse.bypassNotification true > "$dir/firefox/user.js"
+        datareporting.policy.dataSubmissionEnabled false browser.sessionstore.resume_from_crash false dom.allow_scripts_to_close_windows true termsofuse.bypassNotification true > "$dir/firefox/user.js"
       "$exe" --no-remote --profile "$dir/firefox" --kiosk "$url" >/dev/null 2>&1 & ;;
     *)
       mkdir -p "$dir"
       "$exe" --user-data-dir="$dir/chrome" --no-first-run --no-default-browser-check --hide-crash-restore-bubble \
-        --password-store=basic --kiosk "$url" >/dev/null 2>&1 & ;;
+        --password-store=basic --disable-background-mode --kiosk "$url" >/dev/null 2>&1 & ;;
   esac
   pid=$!
   trap 'kill $pid 2>/dev/null' EXIT
   trap 'exit' INT TERM HUP
+  # On Linux the page closes itself on input, because the idle time there can also drop when nobody is back.
+  [ $mac ] || wait $pid
   last=$(idle)
   while kill -0 $pid 2>/dev/null; do
     sleep 0.3
@@ -139,7 +145,15 @@ EOF
       printf '[Desktop Entry]\nType=Application\nName=PrayerSaver\nExec=sh "%s" run %s\n' "$dir/prayersaver.sh" "$min" > "$agent"
       nohup sh "$dir/prayersaver.sh" run "$min" >/dev/null 2>&1 &
     fi
-    echo "PrayerSaver opens after $min min without input." ;;
+    echo "PrayerSaver opens after $min min without input."
+    # GNOME blanks (and may lock) the screen after idle-delay seconds, 0 = never. busy() then keeps PrayerSaver closed.
+    case $mac${XDG_CURRENT_DESKTOP:-} in *GNOME*)
+      blank=$(gsettings get org.gnome.desktop.session idle-delay 2>/dev/null | sed 's/.* //')
+      if [ "${blank:-0}" -gt 0 ] && [ "$blank" -le $((min * 60)) ]; then
+        echo "WARNING: GNOME blanks the screen after $blank seconds, so PrayerSaver will never open. To blank (and lock) later, run:"
+        echo "  gsettings set org.gnome.desktop.session idle-delay $((min * 60 + 600))"
+      fi ;;
+    esac ;;
   uninstall)
     stop
     rm -f "$agent" "$dir/PrayerSaver.html" "$dir/prayersaver.sh"

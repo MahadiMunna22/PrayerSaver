@@ -442,7 +442,13 @@ document.addEventListener("visibilitychange", stayAwake);
 addEventListener("online", () => { if (retryAt < Infinity) retryAt = 0; if (weatherError) weatherAt = Math.min(weatherAt, Date.now()); });
 
 stayAwake();
-if (location.hash === "#saver") $("hint").remove();
+if (location.hash === "#saver") {
+  $("hint").remove();
+  // On Linux this ends the browser. The first position only sets the start, because browsers send one without real movement.
+  let start;
+  for (const type of ["keydown", "pointerdown", "wheel"]) addEventListener(type, () => window.close());
+  addEventListener("pointermove", e => { start ??= e; if (Math.hypot(e.screenX - start.screenX, e.screenY - start.screenY) > 10) window.close(); });
+}
 tick();
 setInterval(tick, 1000);
 </script>

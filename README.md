@@ -118,8 +118,8 @@ It opens full screen after that time without input and closes on any key or mous
 - Go online the first time it opens, so it can save the prayer times. It keeps its own copy, separate from your browser's.
 - `sh prayersaver.sh now` opens it right away, and `sh prayersaver.sh uninstall` removes it.
 - On macOS it needs no browser. With several monitors, the others turn black. Set the system screen saver to **Never** or to a longer time.
-- On Linux it needs Chrome, Chromium, Edge, Brave or Firefox, and works on GNOME. Other desktops need an X11 session and the `xprintidle` package.
-- GNOME turns the screen off after 5 minutes by default. Set **Settings → Power → Screen Blank** to a longer time than the one you install with, or you will not see it.
+- On Linux it needs Chrome, Chromium, Edge, Brave or Firefox, and works on GNOME. Other desktops need an X11 session and the `xprintidle` package. With several monitors, move the mouse on the one showing PrayerSaver to close it.
+- GNOME turns the screen off after 5 minutes by default. Set **Settings → Power → Screen Blank** to a longer time than the one you install with, or it never opens. `install` warns you and prints the command to change it. The automatic lock then also starts later.
 - It cannot run on the login screen, where nobody is signed in.
 
 ### Set your city (Windows)
@@ -233,3 +233,6 @@ The background photos in [wallpapers](wallpapers/) are all CC0 from PxHere, resi
 - `isha`: [Sheikh Zayed Grand Mosque, Abu Dhabi](https://pxhere.com/en/photo/1436763) by Григорий Жарких
 
 <sub>Topics: prayer-times, prayer-reminder, islamic, salah, screensaver, windows, wpf, csharp, dotnet, open-source</sub>
+
+
+
